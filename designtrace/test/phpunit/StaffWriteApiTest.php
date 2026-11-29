@@ -287,6 +287,25 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		$this->assertSame(array('needs_update', null), $flags());
 	}
 
+	public function testOverviewListsTheRevisionLinks()
+	{
+		$design = $this->newDesign(array(), true);
+		$asm = $this->newComponent($design, Component::TYPE_ASSEMBLY, 'ZZ asm');
+		$part = $this->newComponent($design, Component::TYPE_PART, 'ZZ part');
+		$partRev = $this->newRevision($part, true);
+		$asmRev = $this->newRevision($asm);
+		$link = $this->newLink($asmRev, $partRev, ComponentLink::TYPE_USES, 3);
+		$this->assertGreaterThan(0, $link->id);
+		$nodes = array();
+		foreach ($this->api->getStaffDesignOverview($design->id)['tree'] as $node) {
+			$nodes[$node['id']] = $node;
+		}
+		$this->assertSame(array(), $nodes[$part->id]['revisions'][0]['links']);
+		$links = $nodes[$asm->id]['revisions'][0]['links'];
+		$this->assertCount(1, $links);
+		$this->assertSame(array((int) $partRev->id, (int) $part->id, 'uses', 3.0), array($links[0]['child_revision_id'], $links[0]['child_component_id'], $links[0]['type'], $links[0]['qty']));
+	}
+
 	public function testLogComponentTime()
 	{
 		$project = $this->newProject();
