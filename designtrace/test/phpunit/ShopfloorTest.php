@@ -184,7 +184,7 @@ class ShopfloorTest extends DesignTraceTestCase
 		$this->assertSame(-1, $job->addAttemptPhoto($this->user, $attempt, $this->tmpFile($png), 'pic.svg', 0), 'Only bitmap extensions');
 
 		$photos = $job->fetchAttemptPhotos();
-		$this->assertSame(array($first, $second), $photos[(int) $attempt->id] ?? null);
+		$this->assertEqualsCanonicalizing(array($first, $second), $photos[(int) $attempt->id] ?? null, 'Both kept (taken in the same second, so in either order)');
 		$this->assertNotSame('', $job->getPhotoPath($first));
 		$this->assertSame('', $job->getPhotoPath('../'.$first), 'No path outside the photo folder');
 		$this->assertSame('', $job->getPhotoPath('a1-missing.png'));
