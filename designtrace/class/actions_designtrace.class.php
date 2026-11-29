@@ -443,6 +443,11 @@ class ActionsDesignTrace extends CommonHookActions
 		$contexts = explode(':', $parameters['context']);
 		if ((in_array('propalcard', $contexts) || in_array('ordercard', $contexts)) && in_array($object->element, array('propal', 'commande'), true)) {
 			$this->resprints = $this->getDocumentLicenceRows($object, $action).$this->getDocumentConsentRows($object);
+			if ($object->element === 'propal' && isModEnabled('designtrace')) {
+				// Quoting a revision again: what it actually cost on its last job
+				dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
+				$this->resprints .= designtraceQuoteJobCostRows($this->db, $object, $user);
+			}
 			return 0;
 		}
 		if (!in_array('bomcard', $contexts) || !isModEnabled('designtrace') || empty($object->id) || $object->element != 'bom') {

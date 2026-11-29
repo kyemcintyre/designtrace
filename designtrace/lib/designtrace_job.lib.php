@@ -23,6 +23,7 @@
 
 dol_include_once('/designtrace/class/job.class.php');
 dol_include_once('/designtrace/class/jobroute.class.php');
+dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
 
 
 /**
@@ -200,6 +201,12 @@ function designtraceDoJobActions($action, $job, $user)
 	if ($action === 'removematerial' && $rights['write']) {
 		$material = new JobMaterial($job->db);
 		$done($material->fetch(GETPOSTINT('materialid')) > 0 ? $job->removeMaterial($user, $material) : -1);
+	}
+
+	// Bill extra (approve or dismiss an overrun)
+	if (($action === 'approvecharge' || $action === 'dismisscharge') && designtraceDoJobCostActions($action, $job, $user)) {
+		header('Location: '.$self);
+		exit;
 	}
 
 	// Attempts

@@ -1061,3 +1061,40 @@ ShopfloorFullCard = Full card
 JobSerial = Serial number
 ErrorJobPhotoNotImage = %s is not a picture (JPEG, PNG, GIF or WebP).
 ErrorJobTooManyPhotos = An attempt keeps at most %s photos.
+
+#
+# Production jobs (phase 5: costing)
+#
+DesignTraceHourlyRate = Hourly rate (production jobs)
+DesignTraceHourlyRateHelp = What an hour of this machine costs, excl. tax. Used for job costing and for billing extra machine time.
+JobCost = Cost
+JobCostTotal = Total cost
+JobCostMachine = Machine time on %s: %s min
+JobCostRate = at %s / h
+JobCostNoRate = no hourly rate set on the resource
+JobCostNoMachine = %s min on steps without a machine (not costed)
+JobCostWarranty = Warranty rework: cost only, nothing is billed.
+JobCostNotBilled = Internal or prototype job: cost only.
+JobCostNoRevenue = No order line is made by this job, so there is no margin to show.
+JobRevenue = Order lines and extra billed (excl. tax)
+JobCadTime = CAD time on %s: %s (on the design, not added to the job cost)
+JobCostPerUnit = Cost per good unit
+JobActual = Actual
+JobBillExtra = Bill extra
+JobBillExtraHelp = Material and machine time above what the good runs needed (failed runs included). Nothing is billed until you approve a line: it then goes onto a draft invoice of the order (made if none).
+JobChargeMaterial = %s · extra material: %s
+JobChargeMaterialLine = %s · extra material (over plan)
+JobChargeMachine = %s · extra machine time on %s: %s min
+JobChargeQtyMinutes = Minutes
+JobChargePricePerHour = Price per hour excl. tax
+JobChargeApprove = Approve onto invoice
+JobChargeDismiss = Dismiss
+JobChargeApproved = Added to invoice %s.
+JobChargeDismissed = Overrun dismissed: it will not be suggested again.
+JobChargeApprovedShort = Invoiced
+JobChargeDismissedShort = Dismissed
+JobChargeInvoiceNote = Extra charges of production job %s
+ErrorJobChargeNotSuggested = This overrun is no longer suggested (already approved or dismissed).
+ErrorJobChargeQty = The quantity must be more than 0 and at most %s.
+JobLastCost = Last job cost
+JobLastCostDetail = per unit on %s (%s good)

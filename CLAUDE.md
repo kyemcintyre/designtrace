@@ -495,7 +495,7 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (phases 1-4 built: data, pages, creation, stock, routes, shop floor)
+## Production jobs (phases 1-5 built: data, pages, creation, stock, routes, shop floor, costing)
 
 Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
 `storage manage` is 21021791.
@@ -556,7 +556,19 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `documents/designtrace/job/<ref>/photos/a<attempt id>-<name>`, listed by `fetchAttemptPhotos()`, served by
   `job_photo.php` (job read right, `getPhotoPath()` refuses other names); thumbnails on the shop floor and the job card.
   Tests: `ShopfloorTest`.
-- Next: phase 5 costing (margin, suggested invoice lines).
+- Costing (phase 5, `class/jobcost.class.php` `DesignTraceJobCost`, `lib/designtrace_jobcost.lib.php`, table
+  `llx_designtrace_jobcharge`): cost = material used + wasted (consumption `unit_cost`, the PMP when posted) + machine
+  minutes (attempt's, else the step's plan) × the machine's hourly rate (Resource extrafield `designtrace_hourly_rate`,
+  created on activation when Resource is on; CI enables it). Per output (`getUnitCosts()`); CAD time of the designs shown
+  alongside, never added. Billable = order jobs and non-warranty rework with a customer; revenue = `total_ht` of the order
+  lines it makes + approved extra. Bill extra (`getSuggestedCharges()`, computed live): per material, used + waste above
+  qty per run × runs not failed; per machine, minutes above planned × runs not failed; minus what was already approved or
+  dismissed (rows in `jobcharge`). `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
+  overrun, price editable: product sale price else PMP, machine rate per hour) adds a line to the draft invoice an earlier
+  charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
+  Block on the job card (not drafts). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
+  Done/Closed job with good parts of it). Tests: `JobCostTest`.
+- Next: phase 6 machine queue board.
 
 ## Module Builder pitfalls (24.0.2)
 

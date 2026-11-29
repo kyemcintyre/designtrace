@@ -1026,6 +1026,11 @@ class modDesignTrace extends DolibarrModules
 		$extrafields->addExtraField('designtrace_credits', 'DesignTraceCreditsPerUnit', 'int', 101, '10', 'product', 0, 0, '', '', 1, '', '1', 'DesignTraceCreditsPerUnitHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
 		$extrafields->addExtraField('designtrace_credit_months', 'DesignTraceCreditMonths', 'int', 102, '10', 'product', 0, 0, '', '', 1, '', '1', 'DesignTraceCreditMonthsHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
 
+		// Hourly rate of a machine (Dolibarr resource) for production job costing; the Resource module owns the table
+		if (isModEnabled('resource')) {
+			$extrafields->addExtraField('designtrace_hourly_rate', 'DesignTraceHourlyRate', 'price', 103, '24,8', 'resource', 0, 0, '', '', 1, '', '1', 'DesignTraceHourlyRateHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
+		}
+
 		// Create extrafields during init
 		//include_once DOL_DOCUMENT_ROOT.'/core/class/extrafields.class.php';
 		//$extrafields = new ExtraFields($this->db);

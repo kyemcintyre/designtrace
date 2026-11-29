@@ -1,0 +1,232 @@
+<?php
+/* Copyright (C) 2026		Kye McIntyre
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ *	\file       designtrace/lib/designtrace_jobcost.lib.php
+ *	\ingroup    designtrace
+ *	\brief      Job card: cost and margin block, suggested invoice lines for overruns (bill extra)
+ */
+
+dol_include_once('/designtrace/class/jobcost.class.php');
+
+
+/**
+ * Approve or dismiss a suggested overrun. Returns true when the action was one of these (a message is set).
+ *
+ * @param	string	$action		Action
+ * @param	Job		$job		Job
+ * @param	User	$user		User
+ * @return	bool
+ */
+function designtraceDoJobCostActions($action, $job, $user)
+{
+	global $langs;
+	if ($action === 'approvecharge') {
+		$key = GETPOST('chargekey', 'alphanohtml');
+		$qty = (float) price2num(GETPOST('charge_qty', 'alpha'));
+		$price = (float) price2num(GETPOST('charge_price', 'alpha'));
+		$invoiceid = DesignTraceJobCost::approveCharge($user, $job, $key, $qty, $price, GETPOST('charge_note', 'alphanohtml'));
+		if ($invoiceid > 0) {
+			require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
+			$invoice = new Facture($job->db);
+			$invoice->fetch($invoiceid);
+			setEventMessages($langs->trans('JobChargeApproved', $invoice->ref), null, 'mesgs');
+		} else {
+			setEventMessages(DesignTraceJobCost::$error, null, 'errors');
+		}
+		return true;
+	}
+	if ($action === 'dismisscharge') {
+		if (DesignTraceJobCost::dismissCharge($user, $job, GETPOST('chargekey', 'alphanohtml'), GETPOST('charge_note', 'alphanohtml')) > 0) {
+			setEventMessages($langs->trans('JobChargeDismissed'), null, 'mesgs');
+		} else {
+			setEventMessages(DesignTraceJobCost::$error, null, 'errors');
+		}
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Cost of the job against what the customer pays, per output cost per unit, CAD time alongside, and the overruns
+ * suggested as invoice lines
+ *
+ * @param	Job		$job	Job
+ * @param	User	$user	User
+ * @return	void
+ */
+function designtracePrintJobCost($job, $user)
+{
+	global $langs, $conf;
+	$db = $job->db;
+	$langs->loadLangs(array('bills', 'margins', 'designtrace@designtrace'));
+	$money = function ($amount) use ($langs, $conf) {
+		return price((float) $amount, 0, $langs, 1, -1, -1, $conf->currency);
+	};
+
+	$cost = DesignTraceJobCost::getCost($job);
+	$revenue = DesignTraceJobCost::getRevenue($job);
+	$billable = DesignTraceJobCost::isBillable($job);
+
+	print load_fiche_titre($langs->trans('JobCost'), '', 'fa-coins');
+	print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
+	print '<tr class="liste_titre"><td>'.$langs->trans('JobCost').'</td><td class="right">'.$langs->trans('Amount').'</td></tr>';
+	print '<tr class="oddeven"><td>'.$langs->trans('JobCostUsed').'</td><td class="right">'.$money($cost['material_used']).'</td></tr>';
+	print '<tr class="oddeven"><td>'.$langs->trans('JobCostWaste').'</td><td class="right">'.$money($cost['material_waste']).'</td></tr>';
+	foreach ($cost['machines'] as $rid => $row) {
+		print '<tr class="oddeven"><td>'.$langs->trans('JobCostMachine', dol_escape_htmltag(DesignTraceJobCost::machineRef($db, (int) $rid)), (int) $row['minutes']);
+		print ' <span class="opacitymedium">'.($row['rate'] > 0 ? $langs->trans('JobCostRate', $money($row['rate'])) : $langs->trans('JobCostNoRate')).'</span></td>';
+		print '<td class="right">'.$money($row['cost']).'</td></tr>';
+	}
+	$unassigned = $cost['machine_minutes'] - array_sum(array_column($cost['machines'], 'minutes'));
+	if ($unassigned > 0) {
+		print '<tr class="oddeven"><td>'.$langs->trans('JobCostNoMachine', (int) $unassigned).'</td><td class="right">'.$money(0).'</td></tr>';
+	}
+	print '<tr class="liste_total"><td>'.$langs->trans('JobCostTotal').'</td><td class="right">'.$money($cost['total']).'</td></tr>';
+	if (!$billable) {
+		print '<tr class="oddeven"><td colspan="2"><span class="opacitymedium">'.$langs->trans((int) $job->job_type === Job::TYPE_REWORK ? 'JobCostWarranty' : 'JobCostNotBilled').'</span></td></tr>';
+	} elseif ($revenue === null) {
+		print '<tr class="oddeven"><td colspan="2"><span class="opacitymedium">'.$langs->trans('JobCostNoRevenue').'</span></td></tr>';
+	} else {
+		$margin = $revenue - $cost['total'];
+		print '<tr class="oddeven"><td>'.$langs->trans('JobRevenue').'</td><td class="right">'.$money($revenue).'</td></tr>';
+		print '<tr class="liste_total"><td>'.$langs->trans('Margin').'</td><td class="right'.($margin < 0 ? ' error' : '').'">'.$money($margin);
+		print ($revenue > 0 ? ' <span class="opacitymedium">('.price(round($margin / $revenue * 100, 1)).' %)</span>' : '').'</td></tr>';
+	}
+	foreach (DesignTraceJobCost::getCadTime($job) as $ref => $seconds) {
+		print '<tr class="oddeven"><td colspan="2"><span class="opacitymedium">'.$langs->trans('JobCadTime', dol_escape_htmltag($ref), convertSecondToTime($seconds, 'allhourmin')).'</span></td></tr>';
+	}
+	print '</table></div>';
+
+	// Cost per good unit of each output
+	$units = DesignTraceJobCost::getUnitCosts($job);
+	if ($units) {
+		print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
+		print '<tr class="liste_titre"><td>'.$langs->trans('JobOutputs').'</td><td class="right">'.$langs->trans('JobQtyGood').'</td><td class="right">'.$langs->trans('JobCost').'</td><td class="right">'.$langs->trans('JobCostPerUnit').'</td></tr>';
+		foreach ($job->fetchOutputs() as $output) {
+			if (!isset($units[(int) $output->id])) {
+				continue;
+			}
+			print '<tr class="oddeven"><td>'.dol_escape_htmltag($job->getOutputLabel($output)).'</td><td class="right">'.price2num($output->qty_good).'</td>';
+			print '<td class="right">'.$money($cost['outputs'][(int) $output->id] ?? 0).'</td><td class="right">'.$money($units[(int) $output->id]).'</td></tr>';
+		}
+		print '</table></div>';
+	}
+
+	if (!$billable) {
+		return;
+	}
+
+	// Bill extra: overruns suggested as invoice lines, approved by hand
+	$suggestions = DesignTraceJobCost::getSuggestedCharges($job);
+	$charges = DesignTraceJobCost::fetchCharges($job);
+	if (!$suggestions && !$charges) {
+		return;
+	}
+	$canBill = ($user->hasRight('designtrace', 'job', 'billinvoice') && $user->hasRight('facture', 'creer'));
+	$canDismiss = $user->hasRight('designtrace', 'job', 'billinvoice');
+	$self = dol_buildpath('/designtrace/job_card.php', 1).'?id='.((int) $job->id);
+	$tok = newToken();
+	print load_fiche_titre($langs->trans('JobBillExtra'), '', 'fa-file-invoice-dollar');
+	print '<div class="opacitymedium small paddingbottom">'.$langs->trans('JobBillExtraHelp').'</div>';
+	print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
+	print '<tr class="liste_titre"><td>'.$langs->trans('Description').'</td><td class="right">'.$langs->trans('JobPlanned').'</td><td class="right">'.$langs->trans('JobActual').'</td>';
+	print '<td class="right">'.$langs->trans('Qty').'</td><td class="right">'.$langs->trans('PriceUHT').'</td><td></td></tr>';
+	foreach ($suggestions as $s) {
+		$isMachine = ((int) $s['kind'] === DesignTraceJobCost::KIND_MACHINE);
+		print '<tr class="oddeven"><td>'.dol_escape_htmltag($s['label']).'</td>';
+		print '<td class="right">'.price2num($s['planned']).'</td><td class="right">'.price2num($s['actual']).'</td>';
+		print '<td class="right nowraponall" colspan="3">';
+		if ($canBill || $canDismiss) {
+			print '<form method="POST" action="'.$self.'" class="inline-block"><input type="hidden" name="token" value="'.$tok.'"><input type="hidden" name="chargekey" value="'.dol_escape_htmltag($s['key']).'">';
+			print '<input type="text" class="flat width50 right" name="charge_qty" value="'.price2num($s['qty']).'" title="'.dol_escape_htmltag($langs->trans($isMachine ? 'JobChargeQtyMinutes' : 'Qty')).'"'.($canBill ? '' : ' disabled').'>';
+			print ' <input type="text" class="flat width75 right" name="charge_price" value="'.price2num($s['unit_price'], 'MU').'" title="'.dol_escape_htmltag($langs->trans($isMachine ? 'JobChargePricePerHour' : 'PriceUHT')).'"'.($canBill ? '' : ' disabled').'>';
+			print ' <input type="text" class="flat minwidth100" name="charge_note" placeholder="'.dol_escape_htmltag($langs->trans('Note')).'">';
+			if ($canBill) {
+				print ' <button type="submit" class="button smallpaddingimp" name="action" value="approvecharge">'.$langs->trans('JobChargeApprove').'</button>';
+			}
+			print ' <button type="submit" class="button button-cancel smallpaddingimp" name="action" value="dismisscharge">'.$langs->trans('JobChargeDismiss').'</button>';
+			print '</form>';
+		} else {
+			print price2num($s['qty']).' × '.$money($s['unit_price']);
+		}
+		print '</td></tr>';
+	}
+	if ($charges) {
+		require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
+		foreach ($charges as $c) {
+			$isMachine = ((int) $c->kind === DesignTraceJobCost::KIND_MACHINE);
+			print '<tr class="oddeven opacitymedium"><td>'.dol_print_date($c->date_creation, 'day').' · ';
+			print dol_escape_htmltag($isMachine ? DesignTraceJobCost::machineRef($db, (int) $c->fk_resource) : designtraceJobCostProductRef($db, (int) $c->fk_product));
+			print ((string) $c->note !== '' ? ' · '.dol_escape_htmltag((string) $c->note) : '').'</td>';
+			print '<td></td><td></td><td class="right">'.price2num($c->qty).($isMachine ? ' min' : '').'</td><td class="right">'.$money($c->unit_price).'</td><td class="right">';
+			if ((int) $c->status === DesignTraceJobCost::CHARGE_APPROVED) {
+				$invoice = new Facture($db);
+				print ($invoice->fetch((int) $c->fk_facture) > 0 ? $invoice->getNomUrl(1) : $langs->trans('JobChargeApprovedShort'));
+			} else {
+				print $langs->trans('JobChargeDismissedShort');
+			}
+			print '</td></tr>';
+		}
+	}
+	print '</table></div>';
+}
+
+/**
+ * Ref of a product
+ *
+ * @param	DoliDB	$db		Database handler
+ * @param	int		$id		Product id
+ * @return	string
+ */
+function designtraceJobCostProductRef($db, $id)
+{
+	$resql = $db->query("SELECT ref FROM ".$db->prefix()."product WHERE rowid = ".((int) $id));
+	$obj = ($resql ? $db->fetch_object($resql) : null);
+	return ($obj ? (string) $obj->ref : '#'.((int) $id));
+}
+
+/**
+ * Rows for a quote card: the actual cost per unit of each linked revision on its last finished job
+ *
+ * @param	DoliDB			$db			Database handler
+ * @param	CommonObject	$object		Quote
+ * @param	User			$user		User
+ * @return	string						HTML rows ('' when none)
+ */
+function designtraceQuoteJobCostRows($db, $object, $user)
+{
+	global $langs, $conf;
+	if (!$user->hasRight('designtrace', 'job', 'read') || empty($object->id)) {
+		return '';
+	}
+	dol_include_once('/designtrace/class/doclinks.class.php');
+	$langs->load('designtrace@designtrace');
+	$out = '';
+	foreach (DesignTraceDocLinks::fetchRevisionsOfDocument($db, $object) as $row) {
+		$last = DesignTraceJobCost::getLastUnitCost($db, (int) $row->rev_id);
+		if (!$last) {
+			continue;
+		}
+		$out .= '<li>'.dol_escape_htmltag((string) $row->rev_ref).': '.price($last['unit_cost'], 0, $langs, 1, -1, -1, $conf->currency);
+		$out .= ' <span class="opacitymedium">'.$langs->trans('JobLastCostDetail', '<a href="'.dol_buildpath('/designtrace/job_card.php', 1).'?id='.((int) $last['job_id']).'">'.dol_escape_htmltag($last['job_ref']).'</a>', price2num($last['qty_good'])).'</span></li>';
+	}
+	if ($out === '') {
+		return '';
+	}
+	return '<tr><td>'.$langs->trans('JobLastCost').'</td><td><ul class="nomarginbottom nomargintop paddingleft">'.$out.'</ul></td></tr>';
+}
