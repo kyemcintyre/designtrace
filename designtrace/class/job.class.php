@@ -244,7 +244,7 @@ class Job extends CommonObject
 	 */
 	public function update(User $user, $notrigger = 0)
 	{
-		return $this->updateCommon($user, $notrigger);
+		return ($this->updateCommon($user, $notrigger) > 0 ? 1 : -1);
 	}
 
 	/**
@@ -282,10 +282,10 @@ class Job extends CommonObject
 		$result = $this->deleteCommon($user, $notrigger);
 		if ($result > 0) {
 			$this->db->commit();
-		} else {
-			$this->db->rollback();
+			return 1;
 		}
-		return $result;
+		$this->db->rollback();
+		return -1;
 	}
 
 	/*
@@ -347,7 +347,7 @@ class Job extends CommonObject
 		$this->status = self::STATUS_READY;
 		$this->date_ready = dol_now();
 		$this->fk_user_ready = $user->id;
-		return $this->updateCommon($user, $notrigger);
+		return ($this->updateCommon($user, $notrigger) > 0 ? 1 : -1);
 	}
 
 	/**
@@ -367,7 +367,7 @@ class Job extends CommonObject
 			return $this->setErrorAndFail($langs->trans('ErrorJobBadStatus', $this->ref));
 		}
 		$this->status = self::STATUS_INPROGRESS;
-		return $this->updateCommon($user, 1);
+		return ($this->updateCommon($user, 1) > 0 ? 1 : -1);
 	}
 
 	/**
@@ -392,7 +392,7 @@ class Job extends CommonObject
 		}
 		$this->status = self::STATUS_DONE;
 		$this->date_done = dol_now();
-		return $this->updateCommon($user, $notrigger);
+		return ($this->updateCommon($user, $notrigger) > 0 ? 1 : -1);
 	}
 
 	/**
@@ -410,7 +410,7 @@ class Job extends CommonObject
 		}
 		$this->status = self::STATUS_INPROGRESS;
 		$this->date_done = null;
-		return $this->updateCommon($user, 1);
+		return ($this->updateCommon($user, 1) > 0 ? 1 : -1);
 	}
 
 	/**
@@ -429,7 +429,7 @@ class Job extends CommonObject
 		}
 		$this->status = self::STATUS_CLOSED;
 		$this->date_closed = dol_now();
-		return $this->updateCommon($user, $notrigger);
+		return ($this->updateCommon($user, $notrigger) > 0 ? 1 : -1);
 	}
 
 	/**
@@ -447,7 +447,7 @@ class Job extends CommonObject
 			return $this->setErrorAndFail($langs->trans('ErrorJobBadStatus', $this->ref));
 		}
 		$this->status = self::STATUS_CANCELED;
-		return $this->updateCommon($user, $notrigger);
+		return ($this->updateCommon($user, $notrigger) > 0 ? 1 : -1);
 	}
 
 	/*

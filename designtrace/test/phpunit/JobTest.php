@@ -44,7 +44,7 @@ class JobTest extends DesignTraceTestCase
 		foreach ($props as $key => $value) {
 			$job->$key = $value;
 		}
-		$this->assertGreaterThan(0, $job->create($this->user), 'Create job: '.$job->error);
+		$this->assertGreaterThan(0, $job->create($this->user), 'Create job: '.((string) $job->error));
 		return $job;
 	}
 
@@ -88,7 +88,7 @@ class JobTest extends DesignTraceTestCase
 		$rev = $this->releasedRevision();
 
 		$out = $job->addOutput($this->user, array('kind' => JobOutput::KIND_ORDER_LINE, 'fk_commandedet' => $order->lines[0]->id, 'fk_revision' => $rev->id));
-		$this->assertIsObject($out, $job->error);
+		$this->assertIsObject($out, (string) $job->error);
 		$this->assertEquals(3, (float) $out->qty, 'Quantity from the order line');
 
 		$other = $this->newOrder($soc->id, true, false, array(array(10, 1)));
@@ -97,11 +97,11 @@ class JobTest extends DesignTraceTestCase
 
 		$draftrev = $this->newRevision($this->newComponent($this->newDesign(), Component::TYPE_PART, 'Draft one'));
 		$this->assertSame(-1, $job->addOutput($this->user, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $draftrev->id, 'qty' => 1)), 'Order jobs need released revisions');
-		$this->assertIsObject($job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'Customer STL: gear', 'qty' => 4)), $job->error);
+		$this->assertIsObject($job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'Customer STL: gear', 'qty' => 4)), (string) $job->error);
 		$this->assertSame(-1, $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT)), 'Product or label needed');
 
 		$proto = $this->newJob(array('job_type' => Job::TYPE_PROTOTYPE));
-		$this->assertIsObject($proto->addOutput($this->user, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $draftrev->id)), 'Prototypes may print a draft: '.$proto->error);
+		$this->assertIsObject($proto->addOutput($this->user, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $draftrev->id)), 'Prototypes may print a draft: '.((string) $proto->error));
 		$this->assertSame(-1, $proto->addOutput($this->user, array('kind' => JobOutput::KIND_ORDER_LINE, 'fk_commandedet' => $order->lines[0]->id)), 'No order lines without an order');
 		$this->assertSame(2, count($job->fetchOutputs()));
 	}
@@ -113,7 +113,7 @@ class JobTest extends DesignTraceTestCase
 		$out = $job->addOutput($this->user, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $this->releasedRevision()->id, 'qty' => 2));
 		$this->assertSame(-1, $job->setReady($this->user), 'Output without a step');
 		$this->assertIsObject($job->addStep($this->user, $out, '', JobStep::TYPE_PRINT, 0, 95));
-		$this->assertSame(1, $job->setReady($this->user), $job->error);
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
 		$this->assertMatchesRegularExpression('/^JOB-\d{4,}$/', $job->ref);
 		$this->assertSame(Job::STATUS_READY, (int) $job->status);
 		$this->assertSame(-1, $job->delete($this->user), 'Only drafts are deleted');
@@ -129,13 +129,13 @@ class JobTest extends DesignTraceTestCase
 		$print = $job->addStep($this->user, $out, 'Print', JobStep::TYPE_PRINT);
 		$sand = $job->addStep($this->user, $out, 'Sand', JobStep::TYPE_POSTPROCESS);
 		$filament = $this->newProduct('PLA');
-		$this->assertIsObject($job->addMaterial($this->user, $print, $filament->id, 42.5), $job->error);
+		$this->assertIsObject($job->addMaterial($this->user, $print, $filament->id, 42.5), (string) $job->error);
 		$this->assertSame(-1, $job->recordAttempt($this->user, $print, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), 'Draft: nothing recorded');
-		$this->assertSame(1, $job->setReady($this->user), $job->error);
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
 
 		$this->assertSame(-1, $job->recordAttempt($this->user, $print, JobAttempt::RESULT_FAILED, array('pct_complete' => 60)), 'Failure needs a reason');
 		$failed = $job->recordAttempt($this->user, $print, JobAttempt::RESULT_FAILED, array('pct_complete' => 60, 'failure_reason' => 'layershift', 'qty_scrap' => 2, 'machine_minutes' => 57));
-		$this->assertIsObject($failed, $job->error);
+		$this->assertIsObject($failed, (string) $job->error);
 		$this->assertSame(1, (int) $failed->num);
 		$this->assertEquals(0, (float) $failed->qty_good, 'A failed run has no good parts');
 		$job->fetch($job->id);
@@ -158,7 +158,7 @@ class JobTest extends DesignTraceTestCase
 		$this->assertEquals(3, (float) $out->qty_scrap);
 		$this->assertSame(-1, $job->removeStep($this->user, $sand), 'Steps with attempts stay');
 
-		$this->assertSame(1, $job->setDone($this->user), $job->error);
+		$this->assertSame(1, $job->setDone($this->user), (string) $job->error);
 		$this->assertSame(1, $job->reopen($this->user));
 		$this->assertSame(1, $job->setDone($this->user));
 		$this->assertSame(1, $job->close($this->user));
@@ -175,10 +175,10 @@ class JobTest extends DesignTraceTestCase
 		$job->recordAttempt($this->user, $print, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1));
 		$out->fetch($out->id);
 		$this->assertEquals(0, (float) $out->qty_good);
-		$this->assertSame(1, $job->setStepStatus($this->user, $paint, JobStep::STATUS_SKIPPED), $job->error);
+		$this->assertSame(1, $job->setStepStatus($this->user, $paint, JobStep::STATUS_SKIPPED), (string) $job->error);
 		$out->fetch($out->id);
 		$this->assertEquals(1, (float) $out->qty_good);
-		$this->assertSame(1, $job->setDone($this->user), $job->error);
+		$this->assertSame(1, $job->setDone($this->user), (string) $job->error);
 	}
 
 	public function testDependenciesHoldBackTheAssembly()
@@ -197,7 +197,7 @@ class JobTest extends DesignTraceTestCase
 		$this->assertSame(-1, $job->recordAttempt($this->user, $build, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), 'PCB not made yet');
 		$this->assertSame(-1, $job->setStepStatus($this->user, $build, JobStep::STATUS_DOING));
 		$this->assertIsObject($job->recordAttempt($this->user, $mill, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)));
-		$this->assertIsObject($job->recordAttempt($this->user, $build, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), $job->error);
+		$this->assertIsObject($job->recordAttempt($this->user, $build, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), (string) $job->error);
 	}
 
 	public function testEditingAndDeletingADraft()
@@ -212,12 +212,12 @@ class JobTest extends DesignTraceTestCase
 		$this->assertSame(1, $job->removeMaterial($this->user, $material));
 		$job->addDependency($b, $a);
 		$this->assertSame(1, $job->setOutputQty($this->user, $b, 5));
-		$this->assertSame(1, $job->removeOutput($this->user, $a), $job->error);
+		$this->assertSame(1, $job->removeOutput($this->user, $a), (string) $job->error);
 		$this->assertSame(array(), $job->getDependencies((int) $b->id), 'Its dependencies go with it');
 		$c = $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'C'));
 		$this->assertGreaterThan((int) $b->position, (int) $c->position, 'Added at the end');
 		$id = $job->id;
-		$this->assertSame(1, $job->delete($this->user), $job->error);
+		$this->assertSame(1, $job->delete($this->user), (string) $job->error);
 		$this->assertSame(0, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_joboutput WHERE fk_job = ".((int) $id)));
 	}
 }
