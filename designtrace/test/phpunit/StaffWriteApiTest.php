@@ -124,7 +124,7 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		$this->expectCode(409, function () use ($file) {
 			$this->api->deleteStaffRevisionFile($file['file_id']);
 		}, '');
-		$this->assertSame(1, $this->countRows("SELECT COUNT(*) FROM ".MAIN_DB_PREFIX."designtrace_revisionfile WHERE fk_revision = ".((int) $asmRev->id)));
+		$this->assertSame(1, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_revisionfile WHERE fk_revision = ".((int) $asmRev->id)));
 	}
 
 	public function testAcknowledgeNeedsItsOwnRight()
@@ -228,10 +228,10 @@ class StaffWriteApiTest extends DesignTraceTestCase
 
 		$step = $this->api->uploadStaffRevisionFile($rev->id, 'bracket.step', base64_encode('step data'), 'presentation');
 		$this->assertSame(RevisionFile::ROLE_PRESENTATION, $step['role']);
-		$this->assertSame(2, $this->countRows("SELECT COUNT(*) FROM ".MAIN_DB_PREFIX."designtrace_revisionfile WHERE fk_revision = ".((int) $rev->id)));
+		$this->assertSame(2, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_revisionfile WHERE fk_revision = ".((int) $rev->id)));
 
 		$this->assertTrue($this->api->deleteStaffRevisionFile($step['file_id'])['deleted']);
-		$this->assertSame(1, $this->countRows("SELECT COUNT(*) FROM ".MAIN_DB_PREFIX."designtrace_revisionfile WHERE fk_revision = ".((int) $rev->id)));
+		$this->assertSame(1, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_revisionfile WHERE fk_revision = ".((int) $rev->id)));
 		$this->expectCode(404, function () use ($step) {
 			$this->api->deleteStaffRevisionFile($step['file_id']);
 		}, 'File');
@@ -295,7 +295,7 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		$this->expectCode(409, function () use ($revA, $revB) {
 			$this->api->syncStaffRevisionChildren($revA->id, array('children' => array(array('child_revision_id' => $revB->id, 'type' => 'uses'))));
 		}, '');
-		$this->assertSame(0, $this->countRows("SELECT COUNT(*) FROM ".MAIN_DB_PREFIX."designtrace_componentlink WHERE fk_parent = ".((int) $revA->id)));
+		$this->assertSame(0, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_componentlink WHERE fk_parent = ".((int) $revA->id)));
 
 		// A drawing depicts
 		$res = $this->api->syncStaffRevisionChildren($drwRev->id, array('children' => array(array('child_revision_id' => $asmRev->id, 'type' => 'depicts'))));
@@ -305,7 +305,7 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		// An empty list removes everything
 		$res = $this->api->syncStaffRevisionChildren($asmRev->id, array('children' => array()));
 		$this->assertSame(1, $res['removed']);
-		$this->assertSame(0, $this->countRows("SELECT COUNT(*) FROM ".MAIN_DB_PREFIX."designtrace_componentlink WHERE fk_parent = ".((int) $asmRev->id)));
+		$this->assertSame(0, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_componentlink WHERE fk_parent = ".((int) $asmRev->id)));
 	}
 
 	public function testAcknowledgeLink()
@@ -317,6 +317,7 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		$asmRev = $this->newRevision($asm);
 		$link = $this->newLink($asmRev, $partRev, ComponentLink::TYPE_USES, 1);
 		$this->assertGreaterThan(0, $link->id);
+		$this->release($asmRev);	// only the links of a component's current (released) revision carry flags
 
 		$this->expectCode(400, function () use ($link) {
 			$this->api->acknowledgeStaffLink($link->id, ' ');
