@@ -304,6 +304,9 @@ function designtraceJobButtons($job, $user)
 	if ($job->canEdit()) {
 		$out .= dolGetButtonAction('', $langs->trans('Cancel'), 'default', $self.'&action=jobcancel'.$tok, '', $r['cancel']);
 	}
+	if ($job->canRecord()) {
+		$out .= dolGetButtonAction('', $langs->trans('Shopfloor'), 'default', dol_buildpath('/designtrace/shopfloor.php', 1).'?id='.((int) $job->id), '', $r['read']);
+	}
 	if ($status === Job::STATUS_DRAFT) {
 		$out .= dolGetButtonAction('', $langs->trans('Delete'), 'delete', $self.'&action=delete'.$tok, '', $r['delete'] || $r['write']);
 	}
@@ -456,6 +459,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 		// Route
 		print '<tr class="liste_titre_filter"><td>#</td><td>'.$langs->trans('JobStep').'</td><td>'.$langs->trans('JobStepType').'</td><td>'.$langs->trans('JobMachine').'</td>';
 		print '<td class="right">'.$langs->trans('JobPlannedMinutes').'</td><td>'.$langs->trans('Status').'</td><td>'.$langs->trans('JobAttempts').'</td><td></td></tr>';
+		$photos = ($photos ?? $job->fetchAttemptPhotos());
 		$steps = $job->fetchSteps($output);
 		if (!$steps) {
 			print '<tr class="oddeven"><td colspan="8"><span class="opacitymedium">'.$langs->trans('JobNoStepYet').'</span></td></tr>';
@@ -537,6 +541,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 				if ((string) $a->note !== '') {
 					print ' · <span class="opacitymedium">'.dol_escape_htmltag((string) $a->note).'</span>';
 				}
+				designtracePrintJobPhotos($job, $photos[(int) $a->id] ?? array());
 				foreach ($consumption[(int) $a->id] ?? array() as $line) {
 					print '<br><span class="paddingleft opacitymedium">'.((int) $line->kind === JobConsumption::KIND_WASTE ? $langs->trans('JobStockWaste') : $langs->trans('JobStockUsed')).':</span> ';
 					print $productLink($line->fk_product).' '.price2num($line->qty).((string) $line->batch !== '' ? ' <span class="badge badge-secondary">'.dol_escape_htmltag((string) $line->batch).'</span>' : '');
@@ -651,4 +656,25 @@ function designtracePrintJobMaterialSummary($job)
 	}
 	print '<tr class="liste_total"><td colspan="5">'.$langs->trans('Total').'</td><td class="right">'.price($totalused, 0, $langs, 1, -1, -1, $conf->currency).'</td><td class="right">'.price($totalwaste, 0, $langs, 1, -1, -1, $conf->currency).'</td></tr>';
 	print '</table></div>';
+}
+
+/**
+ * Thumbnails of an attempt's photos, each opening the full picture
+ *
+ * @param	Job			$job		Job
+ * @param	string[]	$names		Stored file names (Job::fetchAttemptPhotos())
+ * @param	string		$class		CSS class of the block
+ * @return	void
+ */
+function designtracePrintJobPhotos($job, $names, $class = 'designtrace-jobphotos')
+{
+	if (!$names) {
+		return;
+	}
+	print '<div class="'.dol_escape_htmltag($class).'">';
+	foreach ($names as $name) {
+		$url = dol_buildpath('/designtrace/job_photo.php', 1).'?id='.((int) $job->id).'&file='.urlencode($name);
+		print '<a href="'.dol_escape_htmltag($url).'" target="_blank" rel="noopener"><img src="'.dol_escape_htmltag($url).'" alt="'.dol_escape_htmltag($name).'" loading="lazy" style="max-height: 64px; max-width: 96px; margin: 2px 4px 2px 0; border-radius: 4px;"></a>';
+	}
+	print '</div>';
 }

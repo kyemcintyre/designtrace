@@ -1142,6 +1142,124 @@ class Job extends CommonObject
 	}
 
 	/*
+	 * Attempt photos (shop floor)
+	 */
+
+	/** Picture extensions an attempt photo may have */
+	const PHOTO_EXTENSIONS = array('jpg', 'jpeg', 'png', 'gif', 'webp');
+
+	/** Most photos kept per attempt */
+	const PHOTO_MAX_PER_ATTEMPT = 10;
+
+	/**
+	 * Folder of the job's attempt photos: documents/designtrace/job/<ref>/photos
+	 *
+	 * @return	string		'' when the job has no ref yet
+	 */
+	public function getPhotoDir()
+	{
+		global $conf;
+		$entity = (empty($this->entity) ? $conf->entity : $this->entity);
+		if ((string) $this->ref === '' || empty($conf->designtrace->multidir_output[$entity])) {
+			return '';
+		}
+		return $conf->designtrace->multidir_output[$entity].'/job/'.dol_sanitizeFileName($this->ref).'/photos';
+	}
+
+	/**
+	 * Keep a photo of an attempt (a failed print, the finished part). Pictures only, checked by content; stored as
+	 * a<attempt id>-<name>, a number added when the name is taken.
+	 *
+	 * @param	User		$user		User
+	 * @param	JobAttempt	$attempt	Attempt of this job
+	 * @param	string		$srcpath	Uploaded (or, $isupload = 0, local) file
+	 * @param	string		$origname	Name given by the browser
+	 * @param	int<0,1>	$isupload	1 = a PHP upload (moved with move_uploaded_file)
+	 * @return	string|int<-1,-1>		Stored file name, or -1 (error set)
+	 */
+	public function addAttemptPhoto(User $user, $attempt, $srcpath, $origname, $isupload = 1)
+	{
+		global $langs;
+		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';
+
+		$step = new JobStep($this->db);
+		if (empty($attempt->fk_step) || $step->fetch((int) $attempt->fk_step) <= 0 || !$this->getStepOutput($step)) {
+			return $this->setErrorAndFail($langs->trans('ErrorRecordNotFound'));
+		}
+		$name = dol_sanitizeFileName(basename((string) $origname));
+		$ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+		$info = (is_file($srcpath) ? @getimagesize($srcpath) : false);
+		if (!in_array($ext, self::PHOTO_EXTENSIONS, true) || !is_array($info) || empty($info[0])) {
+			return $this->setErrorAndFail($langs->trans('ErrorJobPhotoNotImage', $name));
+		}
+		dol_include_once('/designtrace/class/revisionfile.class.php');
+		$max = RevisionFile::getMaxUploadBytes();
+		if ($max > 0 && dol_filesize($srcpath) > $max) {
+			return $this->setErrorAndFail($langs->trans('ErrorFileSizeTooLarge').' ('.$name.')');
+		}
+		if (count($this->fetchAttemptPhotos((int) $attempt->id)[(int) $attempt->id] ?? array()) >= self::PHOTO_MAX_PER_ATTEMPT) {
+			return $this->setErrorAndFail($langs->trans('ErrorJobTooManyPhotos', self::PHOTO_MAX_PER_ATTEMPT));
+		}
+		$dir = $this->getPhotoDir();
+		if ($dir === '' || dol_mkdir($dir) < 0) {
+			return $this->setErrorAndFail($langs->trans('ErrorCanNotCreateDir', $dir));
+		}
+		$prefix = 'a'.((int) $attempt->id).'-';
+		$base = pathinfo($name, PATHINFO_FILENAME);
+		$stored = $prefix.$base.'.'.$ext;
+		for ($n = 2; file_exists(dol_osencode($dir.'/'.$stored)); $n++) {
+			$stored = $prefix.$base.'-'.$n.'.'.$ext;
+		}
+		$res = dol_move_uploaded_file($srcpath, $dir.'/'.$stored, 0, 0, 0, 0, 'userfile', $dir, $isupload ? 0 : 1);
+		if (!is_numeric($res) || (int) $res <= 0) {
+			return $this->setErrorAndFail($langs->trans(is_numeric($res) ? 'ErrorFileNotUploaded' : (string) preg_replace('/:.*$/', '', (string) $res)).' ('.$name.')');
+		}
+		dol_syslog(__METHOD__.' '.$this->ref.' attempt '.((int) $attempt->id).' photo '.$stored.' by '.$user->login, LOG_DEBUG);
+		return $stored;
+	}
+
+	/**
+	 * Photos of the job's attempts, per attempt id
+	 *
+	 * @param	int		$attemptid	Only this attempt, 0 = all
+	 * @return	array<int,string[]>	Attempt id => file names, oldest first
+	 */
+	public function fetchAttemptPhotos($attemptid = 0)
+	{
+		$dir = $this->getPhotoDir();
+		$photos = array();
+		if ($dir === '' || !is_dir(dol_osencode($dir))) {
+			return $photos;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';
+		$filter = '^a'.($attemptid > 0 ? ((int) $attemptid) : '[0-9]+').'-';
+		foreach (dol_dir_list($dir, 'files', 0, $filter, '', 'date', SORT_ASC) as $file) {
+			if (preg_match('/^a(\d+)-/', $file['name'], $m)) {
+				$photos[(int) $m[1]][] = $file['name'];
+			}
+		}
+		return $photos;
+	}
+
+	/**
+	 * Full path of one of the job's photos, '' when it is not one
+	 *
+	 * @param	string	$filename	Stored name
+	 * @return	string
+	 */
+	public function getPhotoPath($filename)
+	{
+		$dir = $this->getPhotoDir();
+		$filename = (string) $filename;
+		if ($dir === '' || $filename !== basename($filename) || !preg_match('/^a\d+-/', $filename) || !in_array(strtolower(pathinfo($filename, PATHINFO_EXTENSION)), self::PHOTO_EXTENSIONS, true)) {
+			return '';
+		}
+		$path = $dir.'/'.$filename;
+		return (is_file(dol_osencode($path)) ? $path : '');
+	}
+
+	/*
 	 * Helpers
 	 */
 
@@ -1175,7 +1293,7 @@ class Job extends CommonObject
 	 * @param	JobStep		$step	Step
 	 * @return	?JobOutput
 	 */
-	private function getStepOutput($step)
+	public function getStepOutput($step)
 	{
 		$output = new JobOutput($this->db);
 		if (empty($step->fk_output) || $output->fetch((int) $step->fk_output) <= 0 || (int) $output->fk_job !== (int) $this->id) {

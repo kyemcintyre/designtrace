@@ -495,7 +495,7 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (phases 1-3 built: data, pages, creation, stock, routes)
+## Production jobs (phases 1-4 built: data, pages, creation, stock, routes, shop floor)
 
 Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
 `storage manage` is 21021791.
@@ -545,7 +545,18 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   order's Done/Closed job. `expandAssembly()` (checkbox on Add output, button on assembly outputs): an output per Uses child
   that is not bought (qty × link qty, the assembly waits on it, recursive), bought children with a product as reserved
   materials of an Assemble step (added when missing), bought ones without a product as warnings. Tests: `JobRouteTest`.
-- Next: phase 4 phone-friendly shop floor page.
+- Shop floor (phase 4, `shopfloor.php`, `lib/designtrace_shopfloor.lib.php`, `css/shopfloor.css`, `js/shopfloor.js`): a phone
+  page with its own layout (`top_htmlhead()`, no menus, messages printed inline). Queue (`designtraceShopfloorQueue()`):
+  on Ready/In progress jobs the steps being done, then the first to-do step of each output, flagged when the output waits
+  on another; machine filter. Step view: big Start/Finish/Skip (Start hidden while waiting), materials with stock, the
+  attempt form (result buttons, good prefilled with what this step still lacks, minutes from the plan, materials and lots
+  folded, photos with `capture`), attempts made. Job view lists every step. Actions are POSTs handled by
+  `designtraceDoShopfloorActions()`, which redirect back. Left menu "Shop floor", button on open job cards.
+- Attempt photos: `Job::addAttemptPhoto()` (pictures only, checked with `getimagesize()`, at most 10 per attempt) in
+  `documents/designtrace/job/<ref>/photos/a<attempt id>-<name>`, listed by `fetchAttemptPhotos()`, served by
+  `job_photo.php` (job read right, `getPhotoPath()` refuses other names); thumbnails on the shop floor and the job card.
+  Tests: `ShopfloorTest`.
+- Next: phase 5 costing (margin, suggested invoice lines).
 
 ## Module Builder pitfalls (24.0.2)
 

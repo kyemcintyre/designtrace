@@ -91,7 +91,7 @@ abstract class DesignTraceTestCase extends TestCase
 
 		$roots = array();
 		$base = $conf->designtrace->multidir_output[$conf->entity] ?? (DOL_DATA_ROOT.'/designtrace');
-		foreach (array('design', 'component', 'componentrevision', 'changeorder') as $sub) {
+		foreach (array('design', 'component', 'componentrevision', 'changeorder', 'job') as $sub) {
 			$roots[] = $base.'/'.$sub;
 		}
 		foreach (array('propal', 'commande', 'ticket') as $module) {

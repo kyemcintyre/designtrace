@@ -1033,3 +1033,31 @@ JobCopy = Copy
 JobRoutesCopied = %s routes copied from %s.
 JobCopiedWithoutRevision = %s was copied without its revision, which can no longer be used: set the revision again if needed.
 ErrorJobRefNotFound = No job with ref %s.
+
+#
+# Production jobs (phase 4: shop floor page)
+#
+Shopfloor = Shop floor
+ShopfloorQueue = Queue
+ShopfloorDesktop = Desktop
+ShopfloorDoingNow = Doing now
+ShopfloorUpNext = Up next
+ShopfloorNothingToDo = Nothing to do: no Ready or In progress job has a step waiting.
+ShopfloorGoodOfQty = %s / %s good
+ShopfloorWaitsOn = Waits on %s
+ShopfloorThisStep = This step
+ShopfloorJobNotOpen = %s is %s: nothing can be recorded on it.
+ShopfloorPerRun = %s per run
+ShopfloorInStock = %s in stock
+ShopfloorMaterialsUsed = Materials actually used
+ShopfloorMaterialsHelp = Leave empty to use the plan (a failed run: plan × % complete) and the oldest lot.
+ShopfloorPhotos = Photos
+ShopfloorSaveAttempt = Save attempt
+ShopfloorPhotosSaved = %s photo(s) kept.
+ShopfloorStepStarted = %s started.
+ShopfloorStepFinished = %s finished.
+ShopfloorStepSkipped = %s skipped.
+ShopfloorFullCard = Full card
+JobSerial = Serial number
+ErrorJobPhotoNotImage = %s is not a picture (JPEG, PNG, GIF or WebP).
+ErrorJobTooManyPhotos = An attempt keeps at most %s photos.
