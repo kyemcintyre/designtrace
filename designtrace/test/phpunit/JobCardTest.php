@@ -131,8 +131,11 @@ class JobCardTest extends DesignTraceTestCase
 		$other = $this->newUser(array('job/read', 'job/write', 'design/read', 'componentrevision/read'));
 		$html = $this->render($job, $other);
 		$this->assertStringContainsString('Confidential part', $html);
-		$this->assertStringNotContainsString($revision->ref, $html, 'Neither the ref nor a link to the revision');
-		$this->assertStringContainsString($revision->ref, $this->render($job), 'Users who can see the design see it');
+		$this->assertStringNotContainsString('<strong>'.$revision->ref.'</strong>', $html, 'Not the ref (it may be the form\'s placeholder)');
+		$this->assertStringNotContainsString('componentrevision_card.php?id='.((int) $revision->id), $html, 'Nor a link to the revision');
+		$mine = $this->render($job);
+		$this->assertStringContainsString('<strong>'.$revision->ref.'</strong>', $mine, 'Users who can see the design see it');
+		$this->assertStringContainsString('componentrevision_card.php?id='.((int) $revision->id), $mine);
 		$this->assertSame($revision->ref, $job->getOutputLabel($output, false), 'Stored data keeps the real label');
 
 		$this->assertFalse(is_object($job->addOutput($other, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $revision->id, 'qty' => 1))), 'Cannot add a confidential revision by its ref');
