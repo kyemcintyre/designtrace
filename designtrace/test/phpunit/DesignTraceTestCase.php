@@ -343,7 +343,7 @@ abstract class DesignTraceTestCase extends TestCase
 		require_once DOL_DOCUMENT_ROOT.'/product/stock/class/entrepot.class.php';
 		$warehouse = new Entrepot($this->db);
 		$warehouse->ref = 'ZZ-WS-'.mt_rand(10000, 99999);
-		$warehouse->label = 'ZZ workshop';
+		$warehouse->label = $warehouse->ref;	// Entrepot::create() stores the label as the ref
 		$warehouse->statut = 1;
 		$this->assertGreaterThan(0, $warehouse->create($this->user), (string) $warehouse->error);
 		return $warehouse;
