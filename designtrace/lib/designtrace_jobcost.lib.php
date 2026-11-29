@@ -83,6 +83,9 @@ function designtracePrintJobCost($job, $user)
 	$billable = DesignTraceJobCost::isBillable($job);
 
 	print load_fiche_titre($langs->trans('JobCost'), '', 'fa-coins');
+	if (DesignTraceJobCost::isRateFieldMissing($db)) {
+		print '<div class="warning">'.$langs->trans('JobRateFieldMissing').'</div>';
+	}
 	print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
 	print '<tr class="liste_titre"><td>'.$langs->trans('JobCost').'</td><td class="right">'.$langs->trans('Amount').'</td></tr>';
 	print '<tr class="oddeven"><td>'.$langs->trans('JobCostUsed').'</td><td class="right">'.$money($cost['material_used']).'</td></tr>';
@@ -121,7 +124,7 @@ function designtracePrintJobCost($job, $user)
 			if (!isset($units[(int) $output->id])) {
 				continue;
 			}
-			print '<tr class="oddeven"><td>'.dol_escape_htmltag($job->getOutputLabel($output)).'</td><td class="right">'.price2num($output->qty_good).'</td>';
+			print '<tr class="oddeven"><td>'.dol_escape_htmltag($job->getOutputLabel($output, $user)).'</td><td class="right">'.price2num($output->qty_good).'</td>';
 			print '<td class="right">'.$money($cost['outputs'][(int) $output->id] ?? 0).'</td><td class="right">'.$money($units[(int) $output->id]).'</td></tr>';
 		}
 		print '</table></div>';
@@ -218,6 +221,9 @@ function designtraceQuoteJobCostRows($db, $object, $user)
 	$langs->load('designtrace@designtrace');
 	$out = '';
 	foreach (DesignTraceDocLinks::fetchRevisionsOfDocument($db, $object) as $row) {
+		if (Job::isRevisionHidden($db, $user, (int) $row->rev_id)) {
+			continue;	// A confidential design the user cannot see
+		}
 		$last = DesignTraceJobCost::getLastUnitCost($db, (int) $row->rev_id);
 		if (!$last) {
 			continue;

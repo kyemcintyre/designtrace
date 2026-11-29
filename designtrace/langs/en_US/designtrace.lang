@@ -1128,3 +1128,6 @@ WebPortalProgressComplete = finished
 WebPortalProgressDone = %s of %s made
 WebPortalProgressNow = (now)
 ErrorStorageUnavailable = The file store is not reachable just now. Try again later.
+JobConfidentialPart = Confidential part
+ErrorJobConfidentialRevision = This revision belongs to a confidential design you cannot see.
+JobRateFieldMissing = Machines have no hourly rate field yet: DesignTrace was turned on before the Resource module. Switch DesignTrace off and on again (Setup > Modules) to add it.

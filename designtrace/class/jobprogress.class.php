@@ -161,7 +161,7 @@ class DesignTraceJobProgress
 				return (string) $obj->label;
 			}
 		}
-		return $job->getOutputLabel($output);
+		return $job->getOutputLabel($output, false);	// The customer's own design
 	}
 
 	/*

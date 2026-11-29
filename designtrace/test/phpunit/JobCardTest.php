@@ -117,4 +117,25 @@ class JobCardTest extends DesignTraceTestCase
 		$this->assertSame('', designtraceJobFormConfirm('somethingelse', $job, $form));
 		$this->assertSame('card', jobPrepareHead($job)[0][2]);
 	}
+
+	public function testConfidentialPartsAreMaskedForOthers()
+	{
+		$design = $this->newDesign(array('label' => 'ZZ Secret design', 'confidential' => 1), true);
+		$revision = $this->newRevision($this->newComponent($design, Component::TYPE_PART, 'ZZ Secret bracket'), true);
+		$job = new Job($this->db);
+		$job->job_type = Job::TYPE_INTERNAL;
+		$this->assertGreaterThan(0, $job->create($this->user), (string) $job->error);
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $revision->id, 'qty' => 1));
+		$this->assertIsObject($output, (string) $job->error);
+
+		$other = $this->newUser(array('job/read', 'job/write', 'design/read', 'componentrevision/read'));
+		$html = $this->render($job, $other);
+		$this->assertStringContainsString('Confidential part', $html);
+		$this->assertStringNotContainsString($revision->ref, $html, 'Neither the ref nor a link to the revision');
+		$this->assertStringContainsString($revision->ref, $this->render($job), 'Users who can see the design see it');
+		$this->assertSame($revision->ref, $job->getOutputLabel($output, false), 'Stored data keeps the real label');
+
+		$this->assertFalse(is_object($job->addOutput($other, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $revision->id, 'qty' => 1))), 'Cannot add a confidential revision by its ref');
+		$this->assertStringContainsString('confidential', (string) $job->error);
+	}
 }

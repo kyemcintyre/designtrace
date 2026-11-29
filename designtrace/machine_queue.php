@@ -129,6 +129,10 @@ print '<div class="opacitymedium paddingbottom">'.$langs->trans('JobQueueHelp').
 if (!isModEnabled('resource')) {
 	print '<div class="warning paddingbottom">'.$langs->trans('JobQueueResourceOff').'</div>';
 }
+dol_include_once('/designtrace/class/jobcost.class.php');
+if (DesignTraceJobCost::isRateFieldMissing($db)) {
+	print '<div class="warning paddingbottom">'.$langs->trans('JobRateFieldMissing').'</div>';
+}
 
 designtracePrintMachineBoard($db, $user, $resourceId);
 

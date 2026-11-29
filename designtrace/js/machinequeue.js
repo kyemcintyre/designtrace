@@ -25,6 +25,8 @@ document.addEventListener('DOMContentLoaded', function () {
 		return;
 	}
 	var dragged = null;
+	var origin = null;	// Where the dragged card was, to put it back when it is not dropped on a column
+	var dropped = false;
 
 	// Card the dragged one goes before, from the pointer's height
 	var cardAfter = function (list, y) {
@@ -69,6 +71,8 @@ document.addEventListener('DOMContentLoaded', function () {
 			return;
 		}
 		dragged = card;
+		origin = {parent: card.parentNode, next: card.nextSibling};
+		dropped = false;
 		card.classList.add('dt-dragging');
 		e.dataTransfer.effectAllowed = 'move';
 		e.dataTransfer.setData('text/plain', card.getAttribute('data-step'));
@@ -76,8 +80,13 @@ document.addEventListener('DOMContentLoaded', function () {
 	board.addEventListener('dragend', function () {
 		if (dragged) {
 			dragged.classList.remove('dt-dragging');
+			if (!dropped && origin) {
+				// Dropped outside a column or cancelled (Esc): nothing is saved, so the card goes back
+				origin.parent.insertBefore(dragged, origin.next);
+			}
 		}
 		dragged = null;
+		origin = null;
 	});
 	board.querySelectorAll('.dt-list').forEach(function (list) {
 		list.addEventListener('dragover', function (e) {
@@ -101,6 +110,7 @@ document.addEventListener('DOMContentLoaded', function () {
 				return;
 			}
 			e.preventDefault();
+			dropped = true;
 			save(list);
 		});
 	});

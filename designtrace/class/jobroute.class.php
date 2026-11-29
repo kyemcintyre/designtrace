@@ -352,7 +352,7 @@ class DesignTraceJobRoute
 			if (!is_object($new) && !empty($data['fk_revision'])) {
 				// The revision may no longer be usable (obsolete since): keep the output, without it
 				$job->warnings[] = $langs->trans('JobCopiedWithoutRevision', $source->getOutputLabel($o));
-				$data['label'] = $source->getOutputLabel($o);
+				$data['label'] = $source->getOutputLabel($o, false);
 				$data['fk_revision'] = 0;
 				if ($data['kind'] === JobOutput::KIND_REVISION) {
 					$data['kind'] = JobOutput::KIND_PRODUCT;

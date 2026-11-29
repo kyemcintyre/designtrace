@@ -388,7 +388,7 @@ function designtracePrintShopfloorQueue($db, $user, $resourceId = 0)
 		$url = designtraceShopfloorUrl(array('stepid' => (int) $step->id, 'resource' => (int) $resourceId));
 		print '<a class="sf-card sf-card-'.$current.($item['waiting'] !== '' ? ' sf-card-waiting' : '').'" href="'.dol_escape_htmltag($url).'">';
 		print '<span class="sf-card-title">'.dol_escape_htmltag((string) $step->label).'</span>';
-		print '<span class="sf-card-sub">'.dol_escape_htmltag($job->ref).' · '.dol_escape_htmltag($job->getOutputLabel($output)).'</span>';
+		print '<span class="sf-card-sub">'.dol_escape_htmltag($job->ref).' · '.dol_escape_htmltag($job->getOutputLabel($output, $user)).'</span>';
 		print '<span class="sf-card-meta">';
 		print dol_escape_htmltag($types[(int) $step->type] ?? '');
 		$machine = designtraceShopfloorMachineName($db, (int) $step->fk_resource);
@@ -438,7 +438,7 @@ function designtracePrintShopfloorStep($db, $user, $job, $output, $step, $resour
 
 	print '<div class="sf-head">';
 	print '<div class="sf-head-title">'.dol_escape_htmltag((string) $step->label).' '.designtraceShopfloorStepBadge($step).'</div>';
-	print '<div class="sf-head-sub">'.dol_escape_htmltag($job->getOutputLabel($output)).'</div>';
+	print '<div class="sf-head-sub">'.dol_escape_htmltag($job->getOutputLabel($output, $user)).'</div>';
 	print '<dl class="sf-facts">';
 	print '<dt>'.$langs->trans('Job').'</dt><dd>'.dol_escape_htmltag($job->ref).((string) $job->label !== '' ? ' · '.dol_escape_htmltag((string) $job->label) : '').'</dd>';
 	print '<dt>'.$langs->trans('JobStepType').'</dt><dd>'.dol_escape_htmltag($types[(int) $step->type] ?? '').'</dd>';
@@ -604,7 +604,7 @@ function designtracePrintShopfloorJob($db, $user, $job, $resourceId = 0)
 	}
 	print '</div>';
 	foreach ($job->fetchOutputs() as $output) {
-		print '<h2 class="sf-section">'.dol_escape_htmltag($job->getOutputLabel($output)).' <span class="sf-muted">'.$langs->trans('ShopfloorGoodOfQty', designtraceShopfloorQty($output->qty_good), designtraceShopfloorQty($output->qty)).'</span></h2>';
+		print '<h2 class="sf-section">'.dol_escape_htmltag($job->getOutputLabel($output, $user)).' <span class="sf-muted">'.$langs->trans('ShopfloorGoodOfQty', designtraceShopfloorQty($output->qty_good), designtraceShopfloorQty($output->qty)).'</span></h2>';
 		$waiting = $job->getUnmetDependency($output);
 		if ($waiting !== '') {
 			print '<div class="sf-waiting">'.$langs->trans('ShopfloorWaitsOn', dol_escape_htmltag($waiting)).'</div>';

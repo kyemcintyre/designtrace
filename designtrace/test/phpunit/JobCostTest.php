@@ -214,4 +214,20 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertStringContainsString('Warranty', $html);
 		$this->assertStringNotContainsString('approvecharge', $html);
 	}
+
+	public function testAnOrderLineMadeTwiceIsCountedOnce()
+	{
+		$soc = $this->newCustomer();
+		$order = $this->newOrder($soc->id, true, false, array(array(100, 2)));
+		$jobs = array();
+		foreach (array('first', 'remake') as $name) {
+			list($job) = array($this->newJob(Job::TYPE_ORDER, array('fk_commande' => $order->id)));
+			$this->assertIsObject($job->addOutput($this->user, array('kind' => JobOutput::KIND_ORDER_LINE, 'fk_commandedet' => $order->lines[0]->id)), (string) $job->error);
+			$jobs[$name] = $job;
+		}
+		$this->assertEqualsWithDelta(200.0, DesignTraceJobCost::getRevenue($jobs['first']), 0.001);
+		$this->assertEqualsWithDelta(0.0, DesignTraceJobCost::getRevenue($jobs['remake']), 0.001, 'The line was already made by the first job');
+		$jobs['first']->cancel($this->user);
+		$this->assertEqualsWithDelta(200.0, DesignTraceJobCost::getRevenue($jobs['remake']), 0.001, 'A cancelled job gives its share back');
+	}
 }

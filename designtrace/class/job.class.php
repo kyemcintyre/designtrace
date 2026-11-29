@@ -587,6 +587,9 @@ class Job extends CommonObject
 		$output->fk_revision = ((int) ($data['fk_revision'] ?? 0) > 0 ? (int) $data['fk_revision'] : null);
 		$output->fk_product = ((int) ($data['fk_product'] ?? 0) > 0 ? (int) $data['fk_product'] : null);
 		$qty = (isset($data['qty']) && $data['qty'] !== '' ? (float) $data['qty'] : null);
+		if (!empty($output->fk_revision) && self::isRevisionHidden($this->db, $user, (int) $output->fk_revision)) {
+			return $this->setErrorAndFail($langs->trans('ErrorJobConfidentialRevision'));
+		}
 
 		if ($output->kind === JobOutput::KIND_ORDER_LINE) {
 			if ((int) $this->job_type !== self::TYPE_ORDER) {
@@ -796,10 +799,21 @@ class Job extends CommonObject
 	 * What an output is called on screen and in messages: its label, else its product or revision ref
 	 *
 	 * @param	JobOutput	$output		Output
+	 * @param	User|false|null	$forUser	Shown to this user (null = the current user): a part of a confidential design they
+	 *										cannot see is masked; false = the real label (stored data, the design's own customer)
 	 * @return	string
 	 */
-	public function getOutputLabel($output)
+	public function getOutputLabel($output, $forUser = null)
 	{
+		if ($forUser === null) {
+			global $user;
+			$forUser = (is_object($user) && !empty($user->id) ? $user : false);
+		}
+		if ($forUser !== false && !empty($output->fk_revision) && self::isRevisionHidden($this->db, $forUser, (int) $output->fk_revision)) {
+			global $langs;
+			$langs->load('designtrace@designtrace');
+			return $langs->trans('JobConfidentialPart');
+		}
 		if ((string) $output->label !== '') {
 			return (string) $output->label;
 		}
@@ -817,6 +831,33 @@ class Job extends CommonObject
 			}
 		}
 		return '#'.((int) $output->id);
+	}
+
+	/**
+	 * Whether a revision belongs to a confidential design the user cannot see (shown as a confidential part)
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @param	User	$user	User
+	 * @param	int		$revid	Revision
+	 * @return	bool
+	 */
+	public static function isRevisionHidden($db, $user, $revid)
+	{
+		static $cache = array();
+		dol_include_once('/designtrace/class/design.class.php');
+		if ((int) $revid <= 0 || Design::canReadAllConfidential($user)) {
+			return false;
+		}
+		$key = ((int) $user->id).'-'.((int) $revid);
+		if (!isset($cache[$key])) {
+			$sql = "SELECT d.confidential, d.fk_user_designer, d.fk_user_creat FROM ".$db->prefix()."designtrace_componentrevision as r";
+			$sql .= " INNER JOIN ".$db->prefix()."designtrace_component as c ON c.rowid = r.fk_component";
+			$sql .= " INNER JOIN ".$db->prefix()."designtrace_design as d ON d.rowid = c.fk_design WHERE r.rowid = ".((int) $revid);
+			$resql = $db->query($sql);
+			$design = ($resql ? $db->fetch_object($resql) : null);
+			$cache[$key] = ($design && !Design::userCanSee($user, $design));
+		}
+		return $cache[$key];
 	}
 
 	/*

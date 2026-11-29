@@ -96,6 +96,10 @@ $permissionnote = $rights['write'];
 if ($user->socid > 0 || !isModEnabled('designtrace') || !$permissiontoread) {
 	accessforbidden();
 }
+// A job of another company (multicompany: the entity is only fetched when the module is on)
+if (!empty($object->id) && !empty($object->entity) && !in_array((string) $object->entity, explode(',', getEntity('job')), true)) {
+	accessforbidden();
+}
 // Fields only for some job types: hidden on the form, cleared by Job::create()
 if ($action == 'create' || $action == 'add') {
 	$object->job_type = GETPOSTINT('job_type') ?: Job::TYPE_ORDER;

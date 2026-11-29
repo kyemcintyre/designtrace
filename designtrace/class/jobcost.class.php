@@ -72,6 +72,24 @@ class DesignTraceJobCost
 	}
 
 	/**
+	 * Whether the Resource module is on but the hourly rate field is not there (DesignTrace was activated before
+	 * Resource: switching DesignTrace off and on creates it)
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @return	bool
+	 */
+	public static function isRateFieldMissing($db)
+	{
+		if (!isModEnabled('resource')) {
+			return false;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/core/class/extrafields.class.php';
+		$extrafields = new ExtraFields($db);
+		$extrafields->fetch_name_optionals_label('resource');
+		return empty($extrafields->attributes['resource']['label'][self::RATE_FIELD]);
+	}
+
+	/**
 	 * Actual cost of a job. Machine minutes not recorded on an attempt count as the step's plan.
 	 *
 	 * @param	Job		$job	Job
@@ -159,12 +177,25 @@ class DesignTraceJobCost
 		$db = $job->db;
 		$p = $db->prefix();
 		$revenue = null;
-		$sql = "SELECT SUM(d.total_ht) as amount, COUNT(d.rowid) as nb FROM ".$p."commandedet as d";
-		$sql .= " WHERE d.rowid IN (SELECT o.fk_commandedet FROM ".$p."designtrace_joboutput as o WHERE o.fk_job = ".((int) $job->id)." AND o.kind = ".JobOutput::KIND_ORDER_LINE.")";
+		// An order line made by several jobs (a split batch, a remake) is shared out first come, first served: each
+		// job's output takes what is left of the line's qty, so a remake of parts already made earns nothing
+		$sql = "SELECT d.rowid as line_id, d.qty as line_qty, d.total_ht, o.qty, o.fk_job FROM ".$p."commandedet as d";
+		$sql .= " INNER JOIN ".$p."designtrace_joboutput as o ON o.fk_commandedet = d.rowid AND o.kind = ".JobOutput::KIND_ORDER_LINE;
+		$sql .= " INNER JOIN ".$p."designtrace_job as j ON j.rowid = o.fk_job AND j.status <> ".Job::STATUS_CANCELED;
+		$sql .= " WHERE d.rowid IN (SELECT o2.fk_commandedet FROM ".$p."designtrace_joboutput as o2 WHERE o2.fk_job = ".((int) $job->id)." AND o2.kind = ".JobOutput::KIND_ORDER_LINE.")";
+		$sql .= " ORDER BY d.rowid ASC, o.fk_job ASC, o.rowid ASC";
 		$resql = $db->query($sql);
-		$obj = ($resql ? $db->fetch_object($resql) : null);
-		if ($obj && (int) $obj->nb > 0) {
-			$revenue = (float) $obj->amount;
+		$left = array();
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$lid = (int) $obj->line_id;
+			if (!isset($left[$lid])) {
+				$left[$lid] = (float) $obj->line_qty;
+			}
+			$share = min((float) $obj->qty, $left[$lid]);
+			$left[$lid] -= $share;
+			if ((int) $obj->fk_job === (int) $job->id) {
+				$revenue = ($revenue ?? 0.0) + ((float) $obj->line_qty > 0 ? (float) $obj->total_ht * $share / (float) $obj->line_qty : 0.0);
+			}
 		}
 		$billed = 0.0;
 		foreach (self::fetchCharges($job) as $charge) {
@@ -376,14 +407,6 @@ class DesignTraceJobCost
 		if (!$user->hasRight('designtrace', 'job', 'billinvoice') || !$user->hasRight('facture', 'creer')) {
 			return self::fail($langs->trans('NotEnoughPermissions'));
 		}
-		$suggestion = self::getSuggestedCharges($job)[$key] ?? null;
-		if (!$suggestion) {
-			return self::fail($langs->trans('ErrorJobChargeNotSuggested'));
-		}
-		$qty = (float) $qty;
-		if ($qty <= 0 || $qty > $suggestion['qty'] + 1e-6 || (float) $price < 0) {
-			return self::fail($langs->trans('ErrorJobChargeQty', price2num($suggestion['qty'])));
-		}
 		require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
 		require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 		$soc = new Societe($job->db);
@@ -391,7 +414,22 @@ class DesignTraceJobCost
 			return self::fail($langs->trans('ErrorRecordNotFound'));
 		}
 
+		// The job row is locked while the overrun is read and billed: a double submit cannot bill it twice
 		$job->db->begin();
+		if (!self::lockJob($job)) {
+			$job->db->rollback();
+			return -1;
+		}
+		$suggestion = self::getSuggestedCharges($job)[$key] ?? null;
+		if (!$suggestion) {
+			$job->db->rollback();
+			return self::fail($langs->trans('ErrorJobChargeNotSuggested'));
+		}
+		$qty = (float) $qty;
+		if ($qty <= 0 || $qty > $suggestion['qty'] + 1e-6 || (float) $price < 0) {
+			$job->db->rollback();
+			return self::fail($langs->trans('ErrorJobChargeQty', price2num($suggestion['qty'])));
+		}
 		$invoice = self::findDraftInvoice($job);
 		if (!$invoice) {
 			$invoice = new Facture($job->db);
@@ -446,11 +484,37 @@ class DesignTraceJobCost
 		if (!$user->hasRight('designtrace', 'job', 'billinvoice')) {
 			return self::fail($langs->trans('NotEnoughPermissions'));
 		}
+		$job->db->begin();
+		if (!self::lockJob($job)) {
+			$job->db->rollback();
+			return -1;
+		}
 		$suggestion = self::getSuggestedCharges($job)[$key] ?? null;
 		if (!$suggestion) {
+			$job->db->rollback();
 			return self::fail($langs->trans('ErrorJobChargeNotSuggested'));
 		}
-		return self::insertCharge($user, $job, $suggestion, (float) $suggestion['qty'], (float) $suggestion['unit_price'], self::CHARGE_DISMISSED, $note);
+		if (self::insertCharge($user, $job, $suggestion, (float) $suggestion['qty'], (float) $suggestion['unit_price'], self::CHARGE_DISMISSED, $note) < 0) {
+			$job->db->rollback();
+			return -1;
+		}
+		$job->db->commit();
+		return 1;
+	}
+
+	/**
+	 * Lock the job's row until the end of the transaction (charges are decided one at a time per job)
+	 *
+	 * @param	Job		$job	Job
+	 * @return	bool
+	 */
+	private static function lockJob($job)
+	{
+		if (!$job->db->query("SELECT rowid FROM ".$job->db->prefix()."designtrace_job WHERE rowid = ".((int) $job->id)." FOR UPDATE")) {
+			self::fail($job->db->lasterror());
+			return false;
+		}
+		return true;
 	}
 
 	/**

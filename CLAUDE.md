@@ -520,6 +520,11 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `JobAttempt` (num, result success/failed/partial, % complete, good/scrap, machine minutes, failure reason code from
   `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good).
 - Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
+- Confidential designs: `Job::isRevisionHidden()` (Design::userCanSee via revision → component → design);
+  `getOutputLabel($output, $forUser)` shows "Confidential part" to users who cannot see the design (null = the current
+  user, `false` = the real label, for stored data and the customer's own progress); the card hides the revision link,
+  quote "Last job cost" rows skip them, and `addOutput()` refuses such a revision for that user. The job card refuses a
+  job of another entity.
 - Pages (1b): `job_list.php` (filters, open jobs by default), `job_card.php` (Module Builder add/edit/delete through
   `actions_addupdatedelete.inc.php` only; workflow and parts through `designtraceDoJobActions()`), blocks in
   `lib/designtrace_job.lib.php` (`designtracePrintJobOutputs()`: outputs with progress and dependencies, route, planned
@@ -567,9 +572,12 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   minutes (attempt's, else the step's plan) × the machine's hourly rate (Resource extrafield `designtrace_hourly_rate`,
   created on activation when Resource is on; CI enables it). Per output (`getUnitCosts()`); CAD time of the designs shown
   alongside, never added. Billable = order jobs and non-warranty rework with a customer; revenue = `total_ht` of the order
-  lines it makes + approved extra. Bill extra (`getSuggestedCharges()`, computed live): per material, used + waste above
+  lines it makes (a line made by several non-cancelled jobs is shared first come: each output takes what is left of
+  the line's qty, so a remake earns nothing) + approved extra. Bill extra (`getSuggestedCharges()`, computed live): per material, used + waste above
   qty per run × runs not failed; per machine, minutes above planned × runs not failed; minus what was already approved or
-  dismissed (rows in `jobcharge`). `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
+  dismissed (rows in `jobcharge`). Approve and dismiss lock the job row (`SELECT ... FOR UPDATE`) before reading the
+  overrun, so a double submit cannot bill twice. `isRateFieldMissing()` warns on the cost block and the machine queue
+  when Resource was turned on after DesignTrace. `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
   overrun, price editable: product sale price else PMP, machine rate per hour) adds a line to the draft invoice an earlier
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
   Block on the job card (not drafts). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last

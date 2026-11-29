@@ -399,7 +399,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 	}
 	$labels = array();
 	foreach ($outputs as $o) {
-		$labels[(int) $o->id] = $job->getOutputLabel($o);
+		$labels[(int) $o->id] = $job->getOutputLabel($o, $user);
 	}
 
 	foreach ($outputs as $output) {
@@ -410,7 +410,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 		// Output header: what, how many, how far
 		print '<tr class="liste_titre"><td colspan="8">';
 		print '<span class="fas fa-cube pictofixedwidth"></span><strong>'.dol_escape_htmltag($labels[$oid]).'</strong>';
-		if (!empty($output->fk_revision)) {
+		if (!empty($output->fk_revision) && !Job::isRevisionHidden($db, $user, (int) $output->fk_revision)) {
 			$rev = new ComponentRevision($db);
 			if ($rev->fetch((int) $output->fk_revision) > 0) {
 				print ' &nbsp; '.$rev->getNomUrl(1).' '.$rev->getLibStatut(5);

@@ -95,7 +95,9 @@ backend then fetches the object from the bucket and should check its SHA-256 aga
 **Do not let your HTTP client forward `DOLAPIKEY` to the bucket**: Go's `http.Client` drops only
 `Authorization` and cookies on a redirect to another host, so set `CheckRedirect` to delete `DOLAPIKEY` (or stop
 at the 307 and fetch `Location` with a fresh request). `.../link?purpose=view` gives an inline link: the bucket
-needs a CORS rule for the viewer's origin. Files on disk are streamed as before. `503` if S3 is not reachable or
+needs a CORS rule for the viewer's origin. A viewer that opens a Dolibarr signed link (`public/download.php`) to an
+S3 file is redirected to the bucket, and browsers send `Origin: null` after a cross-origin redirect: the bucket's
+CORS rule would have to allow `null`, so give viewers the presigned link from `/link` instead. Files on disk are streamed as before. `503` if S3 is not reachable or
 not set up.
 
 ### Licences
