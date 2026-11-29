@@ -138,6 +138,17 @@ if (empty($reshook)) {
 	// Workflow, outputs, steps, materials, attempts (each redirects back to the card)
 	$action = designtraceDoJobActions($action, $object, $user);
 
+	// Copy a past job's outputs and routes (by ref)
+	if ($action == 'add' && trim(GETPOST('copy_from_ref', 'alphanohtml')) !== '') {
+		$sourcejob = new Job($db);
+		if ($sourcejob->fetch(0, trim(GETPOST('copy_from_ref', 'alphanohtml'))) > 0) {
+			$object->copy_from_job = $sourcejob->id;
+		} else {
+			setEventMessages($langs->trans('ErrorJobRefNotFound', GETPOST('copy_from_ref', 'alphanohtml')), null, 'errors');
+			$action = 'create';
+		}
+	}
+
 	// From a revision card: that revision becomes the first output
 	if ($action == 'add' && GETPOSTINT('fromrevision') > 0) {
 		$object->create_from_revision = GETPOSTINT('fromrevision');
@@ -179,6 +190,7 @@ if ($action == 'create') {
 	print dol_get_fiche_head(array(), '');
 	print '<table class="border centpercent tableforfieldcreate">'."\n";
 	include DOL_DOCUMENT_ROOT.'/core/tpl/commonfields_add.tpl.php';
+	print '<tr><td>'.$form->textwithpicto($langs->trans('JobCopyFromJob'), $langs->trans('JobCopyFromJobHelp')).'</td><td><input type="text" class="flat minwidth150" name="copy_from_ref" value="'.dol_escape_htmltag(GETPOST('copy_from_ref', 'alphanohtml')).'" placeholder="JOB-0001"></td></tr>';
 	print '</table>';
 	print '<div class="opacitymedium">'.$langs->trans('JobCreateHelp').'</div>';
 	print dol_get_fiche_end();

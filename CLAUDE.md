@@ -495,7 +495,7 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (phases 1-2 built: data, pages, creation, stock)
+## Production jobs (phases 1-3 built: data, pages, creation, stock, routes)
 
 Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
 `storage manage` is 21021791.
@@ -535,7 +535,17 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   serial products and outputs without a stock product are skipped with a warning). `getSummary()`: planned (qty per run
   × attempts) vs used / waste and their cost; shown under the outputs. CI enables Stock, Shipments, Suppliers and Lots.
   Tests: `JobStockTest`.
-- Next: phase 3 route templates, copy from a past job, reorder copies the job, assembly expansion.
+- Routes (phase 3, `class/jobroute.class.php` `DesignTraceJobRoute`, tables `llx_designtrace_jobtemplate`, `_jobtemplatestep`,
+  `_jobtemplatematerial`): templates saved from an output's route ("Save route as template") and appended to an output
+  ("Apply template"), managed on `job_template_list.php` (switch off, delete; jobs keep their steps). `copyFrom()`: an empty
+  job first takes the source's outputs (order lines matched to this order's lines by product, revisions no longer usable
+  dropped with a warning) and dependencies, then each output without steps takes the route of its match (same revision,
+  same component, same product, same label; each used once); sets `fk_source_job`. `Job::$copy_from_job` (create form
+  "Copy from job") and reorders: `findReorderSource()` follows original order → reorder quote → this order to the original
+  order's Done/Closed job. `expandAssembly()` (checkbox on Add output, button on assembly outputs): an output per Uses child
+  that is not bought (qty × link qty, the assembly waits on it, recursive), bought children with a product as reserved
+  materials of an Assemble step (added when missing), bought ones without a product as warnings. Tests: `JobRouteTest`.
+- Next: phase 4 phone-friendly shop floor page.
 
 ## Module Builder pitfalls (24.0.2)
 

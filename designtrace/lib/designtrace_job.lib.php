@@ -22,6 +22,7 @@
  */
 
 dol_include_once('/designtrace/class/job.class.php');
+dol_include_once('/designtrace/class/jobroute.class.php');
 
 
 /**
@@ -136,7 +137,34 @@ function designtraceDoJobActions($action, $job, $user)
 			$data['fk_revision'] = $rev->id;
 		}
 		$result = $job->addOutput($user, $data);
+		if (is_object($result) && GETPOSTINT('expand')) {
+			$job->warnings = array();
+			$added = DesignTraceJobRoute::expandAssembly($user, $job, $result);
+			$done($added, $added >= 0 ? $langs->trans('JobAssemblyExpanded', $added) : '');
+		}
 		$done(is_object($result) ? 1 : -1);
+	}
+	if ($action === 'expandassembly' && $rights['write'] && ($output = $loadOutput())) {
+		$added = DesignTraceJobRoute::expandAssembly($user, $job, $output);
+		$done($added, $added >= 0 ? $langs->trans('JobAssemblyExpanded', $added) : '');
+	}
+	if ($action === 'applytemplate' && $rights['write'] && ($output = $loadOutput())) {
+		$done($job->canEdit() ? DesignTraceJobRoute::applyTemplate($user, $job, $output, GETPOSTINT('templateid')) : -1);
+	}
+	if ($action === 'savetemplate' && $rights['write'] && ($output = $loadOutput())) {
+		$templateid = DesignTraceJobRoute::saveAsTemplate($user, $job, $output, GETPOST('template_label', 'alphanohtml'));
+		$done($templateid, $templateid > 0 ? $langs->trans('JobTemplateSaved') : '');
+	}
+	if ($action === 'copyfromjob' && $rights['write']) {
+		$source = new Job($job->db);
+		if ($source->fetch(0, trim(GETPOST('source_ref', 'alphanohtml'))) <= 0) {
+			setEventMessages($langs->trans('ErrorJobRefNotFound', GETPOST('source_ref', 'alphanohtml')), null, 'errors');
+			header('Location: '.$self);
+			exit;
+		}
+		$job->warnings = array();
+		$copied = DesignTraceJobRoute::copyFrom($user, $job, $source);
+		$done($copied, $copied >= 0 ? $langs->trans('JobRoutesCopied', $copied, $source->ref) : '');
 	}
 	if ($action === 'setoutputqty' && $rights['write'] && ($output = $loadOutput())) {
 		$done($job->setOutputQty($user, $output, (float) price2num(GETPOST('qty', 'alpha'))));
@@ -346,6 +374,15 @@ function designtracePrintJobOutputs($job, $form, $user)
 	}
 
 	$outputs = $job->fetchOutputs();
+	$templates = ($edit ? DesignTraceJobRoute::fetchTemplates($db) : array());
+	$isassembly = array();
+	foreach ($outputs as $o) {
+		if (!empty($o->fk_revision)) {
+			$resql = $db->query("SELECT c.type FROM ".$db->prefix()."designtrace_componentrevision as r INNER JOIN ".$db->prefix()."designtrace_component as c ON c.rowid = r.fk_component WHERE r.rowid = ".((int) $o->fk_revision));
+			$obj = ($resql ? $db->fetch_object($resql) : null);
+			$isassembly[(int) $o->id] = ($obj && (int) $obj->type === 1);
+		}
+	}
 	print load_fiche_titre($langs->trans('JobOutputs'), '', 'fa-cubes');
 	if (!$outputs) {
 		print '<div class="opacitymedium">'.$langs->trans('JobNoOutputYet').'</div>';
@@ -398,6 +435,20 @@ function designtracePrintJobOutputs($job, $form, $user)
 				print $form->selectarray('dependson', $others, '', 1, 0, 0, '', 0, 0, 0, '', 'minwidth100').' <input type="submit" class="button smallpaddingimp" value="'.$langs->trans('JobAddWaitsOn').'"></form>';
 			}
 			print ' <a href="'.$self.'&action=removeoutput&outputid='.$oid.'&token='.$tok.'">'.img_delete().'</a>';
+			print '</div><div class="clearboth"></div><div class="small">';
+			if ($templates) {
+				print '<form method="POST" action="'.$self.'" class="inline-block marginrightonly"><input type="hidden" name="token" value="'.$tok.'"><input type="hidden" name="action" value="applytemplate"><input type="hidden" name="outputid" value="'.$oid.'">';
+				print $form->selectarray('templateid', array_map(function ($t) {
+					return $t['label'];
+				}, $templates), '', 0, 0, 0, '', 0, 0, 0, '', 'minwidth150').' <input type="submit" class="button smallpaddingimp" value="'.$langs->trans('JobApplyTemplate').'"></form>';
+			}
+			if ($job->fetchSteps($output)) {
+				print '<form method="POST" action="'.$self.'" class="inline-block marginrightonly"><input type="hidden" name="token" value="'.$tok.'"><input type="hidden" name="action" value="savetemplate"><input type="hidden" name="outputid" value="'.$oid.'">';
+				print '<input type="text" class="flat minwidth150" name="template_label" placeholder="'.dol_escape_htmltag($langs->trans('JobTemplateName')).'"> <input type="submit" class="button smallpaddingimp" value="'.$langs->trans('JobSaveAsTemplate').'"></form>';
+			}
+			if (!empty($output->fk_revision) && !empty($isassembly[$oid])) {
+				print '<a class="butActionSmall" href="'.$self.'&action=expandassembly&outputid='.$oid.'&token='.$tok.'">'.$langs->trans('JobExpandAssembly').'</a>';
+			}
 			print '</div>';
 		}
 		print '</td></tr>';
@@ -555,8 +606,15 @@ function designtracePrintJobOutputs($job, $form, $user)
 		print '<tr><td>'.$langs->trans('Product').'</td><td>'.$form->select_produits(0, 'fk_product', '', 0, 0, -1, 2, '', 0, array(), 0, '1', 0, 'minwidth300', 1).'</td></tr>';
 		print '<tr><td>'.$langs->trans('Label').'</td><td><input type="text" class="flat minwidth300" name="output_label"></td></tr>';
 		print '<tr><td>'.$langs->trans('Qty').'</td><td><input type="text" class="flat width75" name="qty" placeholder="'.dol_escape_htmltag($langs->trans('JobQtyDefault')).'"></td></tr>';
+		print '<tr><td></td><td><label><input type="checkbox" name="expand" value="1"> '.$form->textwithpicto($langs->trans('JobExpandAssembly'), $langs->trans('JobExpandAssemblyHelp')).'</label></td></tr>';
 		print '</table>';
 		print '<div class="center"><input type="submit" class="button" value="'.$langs->trans('Add').'"></div></form>';
+
+		// Copy the routes (and, with no outputs yet, the outputs) of a past job
+		print load_fiche_titre($langs->trans('JobCopyFromJob'), '', '');
+		print '<form method="POST" action="'.$self.'"><input type="hidden" name="token" value="'.$tok.'"><input type="hidden" name="action" value="copyfromjob">';
+		print '<input type="text" class="flat minwidth150" name="source_ref" placeholder="JOB-0001"> <input type="submit" class="button smallpaddingimp" value="'.$langs->trans('JobCopy').'">';
+		print ' <span class="opacitymedium small">'.$langs->trans('JobCopyFromJobHelp').'</span></form>';
 	}
 }
 

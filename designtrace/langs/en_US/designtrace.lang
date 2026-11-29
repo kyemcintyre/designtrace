@@ -1010,3 +1010,26 @@ ErrorJobSerialRequired = Enter the serial number of %s used.
 ErrorJobSerialCount = %s is serial-tracked: %s used, but %s serial numbers given.
 ErrorJobOneLot = %s: give one lot, or leave it empty to take the oldest lots first.
 ErrorJobNotEnoughInLots = Not enough %s in the warehouse's lots (%s missing).
+
+# Production jobs (phase 3: routes)
+JobTemplates = Route templates
+JobTemplatesHelp = Routes saved from a job output ("Save as template" under the output), applied to other outputs from the job card. Switched-off templates are kept but not offered.
+JobNoTemplateYet = No template yet: save one from an output's route on a job card.
+JobSteps = Steps
+JobApplyTemplate = Apply template
+JobTemplateName = Template name
+JobSaveAsTemplate = Save route as template
+JobTemplateSaved = Route saved as a template.
+ConfirmJobTemplateDelete = Delete this template? Jobs made with it keep their steps.
+ErrorJobTemplateEmpty = There is no route to use: the template or the output has no step.
+JobExpandAssembly = Expand assembly
+JobExpandAssemblyHelp = Adds an output for each made or printed part of the assembly (quantity × link quantity, the assembly waiting on them, sub-assemblies too) and its bought parts as reserved materials of an Assemble step.
+JobAssemblyExpanded = %s outputs added from the assembly.
+JobBoughtWithoutProduct = %s is bought in but has no product: add it to the Assemble step by hand.
+ErrorJobNotAssembly = This output is not an assembly revision.
+JobCopyFromJob = Copy from job
+JobCopyFromJobHelp = Outputs without a route take the steps and materials of the matching output of that job (same revision, component, product or label); a job with no outputs takes its outputs too.
+JobCopy = Copy
+JobRoutesCopied = %s routes copied from %s.
+JobCopiedWithoutRevision = %s was copied without its revision, which can no longer be used: set the revision again if needed.
+ErrorJobRefNotFound = No job with ref %s.

@@ -132,6 +132,12 @@ class Job extends CommonObject
 	public $create_from_revision = 0;
 
 	/**
+	 * @var int Job whose outputs and routes create() copies (0 = none; a job for an order made from a reorder quote
+	 *          copies the original order's job by itself)
+	 */
+	public $copy_from_job = 0;
+
+	/**
 	 * @var string[] Warnings of the last action (reservations short on Ready, outputs not stocked in on Done)
 	 */
 	public $warnings = array();
@@ -239,6 +245,19 @@ class Job extends CommonObject
 			if (!is_object($output)) {
 				$error = $this->error;
 				$this->deleteCommon($user, 1);	// By hand: a rollback nested in a caller's transaction does nothing
+				$this->error = $error;
+				$result = -1;
+			}
+		}
+		// Copy a past job: the one asked for, else for a reorder the original order's job
+		if ($result > 0 && (int) $this->create_from_revision <= 0) {
+			dol_include_once('/designtrace/class/jobroute.class.php');
+			$sourceid = ((int) $this->copy_from_job > 0 ? (int) $this->copy_from_job : DesignTraceJobRoute::findReorderSource($this));
+			$source = new Job($this->db);
+			if ($sourceid > 0 && $source->fetch($sourceid) > 0 && DesignTraceJobRoute::copyFrom($user, $this, $source) < 0) {
+				$error = $this->error;
+				$this->status = self::STATUS_DRAFT;
+				$this->delete($user, 1);	// By hand, as above
 				$this->error = $error;
 				$result = -1;
 			}
