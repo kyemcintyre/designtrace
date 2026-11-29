@@ -103,8 +103,12 @@ class JobCardTest extends DesignTraceTestCase
 
 	public function testConfirmationsAndTabs()
 	{
+		global $conf;
 		list($job) = $this->buildJob();
 		$form = new Form($this->db);
+		if (empty($conf->browser->layout)) {
+			$conf->browser->layout = 'classic';	// Set by main.inc.php in a browser, not on the command line
+		}
 		$this->assertStringContainsString('confirm_jobready', designtraceJobFormConfirm('jobready', $job, $form));
 		$this->assertStringContainsString('confirm_jobcancel', designtraceJobFormConfirm('jobcancel', $job, $form));
 		$this->assertSame('', designtraceJobFormConfirm('somethingelse', $job, $form));
