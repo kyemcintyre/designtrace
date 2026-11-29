@@ -1119,3 +1119,11 @@ JobQueueMoveDown = Move down
 JobQueueSaveFailed = The new order could not be saved; the page will reload.
 ErrorJobQueueStepNotQueued = Step %s is not in a queue (its job is not Ready or In progress).
 ErrorJobQueueMoveStarted = A step already started stays on its machine.
+
+#
+# Production jobs (phase 7: customer progress, estimator stats)
+#
+WebPortalProgress = Progress
+WebPortalProgressComplete = finished
+WebPortalProgressDone = %s of %s made
+WebPortalProgressNow = (now)

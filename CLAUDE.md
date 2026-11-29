@@ -495,7 +495,7 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (phases 1-6 built: data, pages, creation, stock, routes, shop floor, costing, machine queue)
+## Production jobs (all 7 phases built: data, pages, creation, stock, routes, shop floor, costing, machine queue, progress)
 
 Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
 `storage manage` is 21021791.
@@ -576,7 +576,15 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   (`action=reorder&ajax=1`, JSON) to `reorder()` (right `job write`): named steps get positions 10, 20..., the rest keep
   their order after; a step dropped on another machine moves there (not once started). Arrow buttons (`move()`) for touch
   and no-JS. The shop floor's "Up next" follows `queue_position`. Left menu "Machine queue". Tests: `JobQueueTest`.
-- Next: phase 7 customer progress (API first, then the Web portal) and estimator stats in the staff API.
+- Customer progress and estimator stats (phase 7, `class/jobprogress.class.php` `DesignTraceJobProgress`):
+  `fetchOrderProgress()` = the order's jobs (Ready, In progress, Done/Closed; never drafts or cancelled), each output with
+  a customer label (order line's product label, else line label/description, else component label/output label), qty,
+  qty_done, complete, current step and its steps (`done`/`current`/`upcoming`, skipped left out). Steps only: no costs,
+  attempts, failures or machines. In `DesignTraceCustomerPortal::fetchDocuments()` as `progress` on orders (an order with
+  jobs is listed even without design files), the API's documents (`progress`) and `GET customers/{socid}/orders/{orderid}/progress`,
+  and the Web portal's Design files page (`printProgress()`). `fetchEstimatorStats()` → `GET staff/estimator-stats[?from&to]`
+  (right `job read`): per material failure rate and use over plan (used + waste vs qty per run × runs not failed), per
+  machine failure rate, minutes over plan, rate, cost and cost per good hour. Documented in `API.md`. Tests: `JobProgressTest`.
 
 ## Module Builder pitfalls (24.0.2)
 

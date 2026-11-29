@@ -49,6 +49,7 @@ dol_include_once('/designtrace/class/changerequests.class.php');
 dol_include_once('/designtrace/class/staffapi.class.php');
 dol_include_once('/designtrace/class/doclinks.class.php');
 dol_include_once('/designtrace/class/credits.class.php');
+dol_include_once('/designtrace/class/jobprogress.class.php');
 
 /**
  * API class for DesignTrace customer files (named DesignTrace so the endpoints are /designtrace/...)
@@ -512,6 +513,32 @@ class DesignTrace extends DolibarrApi
 	}
 
 	/**
+	 * Production progress of an order: the jobs making it, each item with its steps (print, sand, paint, QC...) done,
+	 * current or upcoming. Steps only: never costs, attempts, failures or machines.
+	 *
+	 * @param	int		$socid		Customer (third party) id
+	 * @param	int		$orderid	Order of the customer (not draft or cancelled)
+	 * @return	array				order_id, order_ref, jobs (job_ref, status ready|in_progress|done, items: label, qty,
+	 *								qty_done, complete, current, steps: label, type, state done|current|upcoming)
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	GET customers/{socid}/orders/{orderid}/progress
+	 *
+	 * @throws RestException 403 Not allowed
+	 * @throws RestException 404 Not an order of the customer
+	 */
+	public function getOrderProgress($socid, $orderid)
+	{
+		$socid = $this->checkCustomer($socid);
+		$order = DesignTraceCustomerPortal::fetchCustomerDocument($this->db, $socid, 'commande', (int) $orderid);
+		if (!$order || (int) $order->status === Commande::STATUS_CANCELED) {
+			throw new RestException(404, 'Not an order of this customer');
+		}
+		return array('order_id' => (int) $order->id, 'order_ref' => (string) $order->ref, 'jobs' => DesignTraceJobProgress::fetchOrderProgress($this->db, (int) $order->id));
+	}
+
+	/**
 	 * Reorder a delivered order
 	 *
 	 * Makes a draft quote with the order's lines, pinned to the revisions that were delivered (same
@@ -821,6 +848,7 @@ class DesignTrace extends DolibarrApi
 		if ($doc['element'] == 'commande') {
 			$result['delivered'] = ((int) $doc['doc_status'] === Commande::STATUS_CLOSED);
 			$result['reorder'] = $doc['reorder'] ?: array('possible' => false, 'pending_quote_id' => 0);
+			$result['progress'] = $doc['progress'];
 		}
 		return $result;
 	}
@@ -2786,6 +2814,29 @@ class DesignTrace extends DolibarrApi
 		$to = $this->parseDate($to) ?: dol_now();
 		$from = $this->parseDate($from) ?: dol_time_plus_duree($to, -12, 'm');
 		return DesignTraceStaff::fetchMetrics($this->db, DolibarrApiAccess::$user, (int) $from, (int) $to);
+	}
+
+	/**
+	 * Estimator statistics for instant quotes, from the production attempts recorded in the period (default the last
+	 * 12 months): per material the failure rate and the use over plan (%, used + waste against qty per run × good
+	 * runs); per machine the failure rate, minutes over plan (%), hourly rate and the actual cost per good hour.
+	 *
+	 * @param	string	$from	Start (date or timestamp)
+	 * @param	string	$to		End (date or timestamp)
+	 * @return	array			from, to, materials, machines, totals (jobs, runs, failed_runs, failure_rate)
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	GET staff/estimator-stats
+	 *
+	 * @throws RestException 403 Needs the right to read production jobs
+	 */
+	public function getStaffEstimatorStats($from = '', $to = '')
+	{
+		$this->checkStaff('job', 'read');
+		$to = $this->parseDate($to) ?: dol_now();
+		$from = $this->parseDate($from) ?: dol_time_plus_duree($to, -12, 'm');
+		return DesignTraceJobProgress::fetchEstimatorStats($this->db, (int) $from, (int) $to);
 	}
 
 	/**

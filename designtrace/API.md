@@ -42,8 +42,8 @@ Document types in URLs and parameters: `quote`, `order`, `ticket`, `project`; `g
 
 Each document: `type`, `id`, `ref`, `status`, `date`, `files`, `licences`, `proofs`, `consent`,
 `todo` (`licences`, `proofs`, `consent`: what waits for the customer) and, for orders,
-`delivered` and `reorder` (`possible`, `pending_quote_id`). The lists below return the same
-entries for one document.
+`delivered`, `reorder` (`possible`, `pending_quote_id`) and `progress` (see Production progress). An
+order being made is listed even with no design files. The lists below return the same entries for one document.
 
 ### Design library
 
@@ -173,6 +173,12 @@ be approved until the quote is accepted.
 |---|---|
 | `POST customers/{socid}/orders/{orderid}/reorder` | Body `{"actor": "..."}` (optional). Makes a draft quote for staff to check, pinned to the delivered revisions. While it is a draft, asking again returns it. `409` if the order is not delivered. |
 
+### Production progress
+
+| Method and path | What |
+|---|---|
+| `GET customers/{socid}/orders/{orderid}/progress` | The jobs making the order (Ready, In progress, Done): `order_id`, `order_ref`, `jobs` (`job_ref`, `status` `ready`/`in_progress`/`done`, `items`: `label` (the order line's product or description), `qty`, `qty_done`, `complete`, `current` (the current step's label, empty when complete), `steps`: `label`, `type` (`print`, `machine`, `postprocess`, `paint`, `assemble`, `qc`), `state` `done`/`current`/`upcoming`). Skipped steps are left out. Steps only: never costs, attempts, failures, scrap or machines. `[]` jobs when nothing is in production yet. `404` if not an order of the customer (or draft/cancelled). |
+
 ### Gallery (not customer-specific)
 
 | Method and path | What |
@@ -219,6 +225,7 @@ design the user cannot see is `404`. Nothing here emails a customer.
 | `POST staff/ecos/{id}/quote` | changeorder write | Body `quote_id` (0 removes): the ECO waits on it. |
 | `POST staff/licences/force-reacceptance` | licence write | Body `design_id`, `socid` (0 = every customer). Records and PDFs stay. |
 | `GET staff/metrics[?from&to]` | design + revision read | Default last 12 months: `approval_turnaround` and `eco_cycle_time` (`count`, `average_seconds`, `average_days`), `designs_delivered_per_month`, `revisions_released_per_month`, `cad_hours_per_design`. Turnaround counts revisions that went to review, and cycle time ECOs that were closed, since the module began stamping those dates. |
+| `GET staff/estimator-stats[?from&to]` | job read | For the instant estimate, from the production attempts recorded in the period (default the last 12 months): `materials` (`product_id`, `ref`, `label`, `runs`, `failed_runs`, `failure_rate` 0-1, `planned_qty` = qty per run × runs not failed, `actual_qty` = used + waste in the stock unit, `overrun_pct`), `machines` (`resource_id`, `ref`, `runs`, `failed_runs`, `failure_rate`, `planned_minutes` (runs not failed), `actual_minutes` (all runs), `overrun_pct`, `hourly_rate`, `cost`, `cost_per_good_hour` = cost ÷ planned hours of the good runs), `totals` (`jobs`, `runs`, `failed_runs`, `failure_rate`). Rates and percentages are null with nothing to divide by. |
 
 ## Revision credits
 
