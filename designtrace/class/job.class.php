@@ -23,13 +23,15 @@
 
 require_once DOL_DOCUMENT_ROOT.'/core/class/commonobject.class.php';
 dol_include_once('/designtrace/class/joblines.class.php');
+dol_include_once('/designtrace/class/jobstock.class.php');
 dol_include_once('/designtrace/class/componentrevision.class.php');
 
 
 /**
  * A production job JOB-0001: one-off and complex work, separate from Dolibarr's MRP manufacturing orders (kept for
  * repeat orders). It holds outputs (an order line, a revision and a quantity, or a plain product), each with its own
- * route of steps; each step has planned materials and the attempts made. Stock movements come in a later phase.
+ * route of steps; each step has planned materials and the attempts made. Each attempt posts what it used as stock
+ * movements from the job's warehouse (DesignTraceJobStock).
  *
  * Draft (PROVn) -> Ready (numbered) -> In progress (first step started or attempt recorded) -> Done (good quantity
  * matches on every output) -> Closed; Cancelled from Draft, Ready or In progress. Outputs, steps and materials can be
@@ -128,6 +130,11 @@ class Job extends CommonObject
 	 * @var int Revision to add as the first output on create() (an output of 1, from the revision card)
 	 */
 	public $create_from_revision = 0;
+
+	/**
+	 * @var string[] Warnings of the last action (reservations short on Ready, outputs not stocked in on Done)
+	 */
+	public $warnings = array();
 
 	/**
 	 * Constructor
@@ -361,6 +368,7 @@ class Job extends CommonObject
 				return -1;
 			}
 		}
+		$this->warnings = $this->checkReservations($outputs);
 		$ref = $this->getNextNumRef();
 		if ($ref === '') {
 			return -1;
@@ -412,9 +420,59 @@ class Job extends CommonObject
 				return $this->setErrorAndFail($langs->trans('ErrorJobOutputIncomplete', $this->getOutputLabel($output), price2num($output->qty_good), price2num($output->qty)));
 			}
 		}
+		$this->warnings = array();
+		$this->db->begin();
+		if (DesignTraceJobStock::stockIn($user, $this) < 0) {
+			$this->db->rollback();
+			return -1;
+		}
 		$this->status = self::STATUS_DONE;
 		$this->date_done = dol_now();
-		return ($this->updateCommon($user, $notrigger) > 0 ? 1 : -1);
+		if ($this->updateCommon($user, $notrigger) <= 0) {
+			$this->db->rollback();
+			return -1;
+		}
+		$this->db->commit();
+		return 1;
+	}
+
+	/**
+	 * Reserved materials the job's warehouse cannot cover for the whole job, once what other open jobs reserve is
+	 * taken out (a warning, never a block: stock may arrive before the step runs)
+	 *
+	 * @param	JobOutput[]		$outputs	Outputs of the job
+	 * @return	string[]					Warnings
+	 */
+	public function checkReservations($outputs)
+	{
+		global $langs;
+		$warnings = array();
+		if (!DesignTraceJobStock::isStockManaged() || (int) $this->fk_warehouse <= 0) {
+			return $warnings;
+		}
+		$needs = array();
+		foreach ($outputs as $output) {
+			foreach ($this->fetchSteps($output) as $step) {
+				foreach ($this->fetchMaterials($step) as $material) {
+					if (!empty($material->reserve)) {
+						$needs[(int) $material->fk_product] = ($needs[(int) $material->fk_product] ?? 0) + (float) $material->qty_planned * max(0, (float) $output->qty - (float) $output->qty_good);
+					}
+				}
+			}
+		}
+		foreach ($needs as $productid => $need) {
+			$product = new Product($this->db);
+			if ($product->fetch($productid) <= 0) {
+				continue;
+			}
+			$product->load_stock('novirtual');
+			$instock = (float) ($product->stock_warehouse[(int) $this->fk_warehouse]->real ?? 0);
+			$available = $instock - DesignTraceJobStock::getReservedQty($this->db, $productid, (int) $this->id);
+			if ($available + 1e-9 < $need) {
+				$warnings[] = $langs->trans('JobReservationShort', $product->ref, price2num($need), price2num(max(0, $available)));
+			}
+		}
+		return $warnings;
 	}
 
 	/**
@@ -944,8 +1002,10 @@ class Job extends CommonObject
 	/**
 	 * Record a run of a step. $data: qty_good, qty_scrap, pct_complete (failed runs: how far it got, 0-100),
 	 * machine_minutes, failure_reason (required when failed or partial, JobAttempt::FAILURE_REASONS), note.
-	 * A failed run has no good parts. The step starts if it was to do, the job goes In progress, and the output's
-	 * good and scrap quantities are recomputed. Stock is not moved yet (phase 2).
+	 * A failed run has no good parts. The step starts if it was to do, the job goes In progress, the output's
+	 * good and scrap quantities are recomputed, and the step's planned materials are taken off the shelf: as used, or
+	 * for a failed run plan × % complete as waste. $data['materials'][material id] = array('qty' => actual quantity,
+	 * 'batch' => lot or serial(s)) overrides the plan and the oldest-lot-first choice.
 	 *
 	 * @param	User					$user	User
 	 * @param	JobStep					$step	Step of this job
@@ -986,6 +1046,12 @@ class Job extends CommonObject
 		if ($result !== JobAttempt::RESULT_FAILED && $attempt->qty_good <= 0) {
 			return $this->setErrorAndFail($langs->trans('ErrorJobAttemptNoGood'));
 		}
+		// What it takes off the shelf, checked before anything is written
+		$planerror = '';
+		$postings = DesignTraceJobStock::planAttempt($this, $this->fetchMaterials($step), $result, (int) $attempt->pct_complete, (array) ($data['materials'] ?? array()), $planerror);
+		if ($planerror !== '') {
+			return $this->setErrorAndFail($planerror);
+		}
 
 		$this->db->begin();
 		$sql = "SELECT MAX(num) as num FROM ".$this->db->prefix()."designtrace_jobattempt WHERE fk_step = ".((int) $step->id);
@@ -999,6 +1065,7 @@ class Job extends CommonObject
 			$ok = ($step->update($user) > 0);
 		}
 		$ok = $ok && $this->start($user) >= 0 && $this->recomputeOutput($output) > 0;
+		$ok = $ok && DesignTraceJobStock::postAttempt($user, $this, $step, $attempt, $postings) > 0;
 		if (!$ok) {
 			$this->db->rollback();
 			if (!$this->error) {

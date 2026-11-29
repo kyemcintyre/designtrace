@@ -495,7 +495,7 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (phase 1 built: data, pages, creation from order/ticket/revision)
+## Production jobs (phases 1-2 built: data, pages, creation, stock)
 
 Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
 `storage manage` is 21021791.
@@ -522,7 +522,20 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
 - Created by hand (1c): "Production job" on validated/in-progress order cards and "Rework job" on ticket cards (hook
   `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
   prototype before; `Job::$create_from_revision` adds it as the first output, the job is deleted by hand if that fails).
-- Next: phase 2 stock (consumption on attempt save, FIFO lots, serials, reservations, stock-in, release on cancel).
+- Stock (phase 2, `class/jobstock.class.php` `DesignTraceJobStock`, table `llx_designtrace_jobconsumption`):
+  `recordAttempt()` plans first (`planAttempt()`: nothing written when it cannot post) then posts each planned material
+  of the step: used (success, partial) or plan × % complete as waste (failed); `$data['materials'][id]` overrides qty and
+  lot/serial. Goods move through core `MouvementStock::livraison()` from the job's `fk_warehouse` (required), origin
+  `job@designtrace`, label "JOB-… · step · attempt n [· waste: reason]", inventory code = job ref, cost = PMP; services
+  and installs without Stock are recorded without movement. Lot-tracked products: given lot, else oldest lots first
+  (`fetchLots()`, one movement per lot); serial products one movement per serial; `serial_required` needs the serial.
+  Reservations are live, not stored (`getReservedQty()`: reserve materials × parts still to make on open jobs), so
+  cancelling or finishing releases them; Ready warns when the warehouse cannot cover them (`checkReservations()`).
+  Done with `stock_in` receives good − `qty_stocked` per output (its product, else its component's; lot = job ref;
+  serial products and outputs without a stock product are skipped with a warning). `getSummary()`: planned (qty per run
+  × attempts) vs used / waste and their cost; shown under the outputs. CI enables Stock, Shipments, Suppliers and Lots.
+  Tests: `JobStockTest`.
+- Next: phase 3 route templates, copy from a past job, reorder copies the job, assembly expansion.
 
 ## Module Builder pitfalls (24.0.2)
 

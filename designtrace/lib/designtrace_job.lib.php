@@ -80,6 +80,9 @@ function designtraceDoJobActions($action, $job, $user)
 		} elseif ($okmessage !== '') {
 			setEventMessages($okmessage, null, 'mesgs');
 		}
+		if ($result >= 0 && !empty($job->warnings)) {
+			setEventMessages(null, $job->warnings, 'warnings');
+		}
 		header('Location: '.$self);
 		exit;
 	};
@@ -180,11 +183,32 @@ function designtraceDoJobActions($action, $job, $user)
 			'machine_minutes' => GETPOST('machine_minutes', 'alpha'),
 			'failure_reason' => GETPOST('failure_reason', 'aZ09'),
 			'note' => GETPOST('attempt_note', 'restricthtml'),
+			'materials' => designtraceJobMaterialOverrides(),
 		));
 		$done(is_object($result) ? 1 : -1, is_object($result) ? $langs->trans('JobAttemptRecorded', $result->num) : '');
 	}
 
 	return $action;
+}
+
+/**
+ * Actual quantities and lots typed on the attempt form, per material id (empty fields keep the plan)
+ *
+ * @return	array<int,array{qty?:string,batch?:string}>
+ */
+function designtraceJobMaterialOverrides()
+{
+	$overrides = array();
+	foreach (array('mat_qty' => 'qty', 'mat_batch' => 'batch') as $param => $key) {
+		$values = GETPOST($param, 'array');
+		foreach ((is_array($values) ? $values : array()) as $materialid => $value) {
+			$value = trim((string) $value);
+			if ($value !== '' && (int) $materialid > 0) {
+				$overrides[(int) $materialid][$key] = ($key === 'qty' ? (string) price2num($value) : dol_string_nohtmltag($value));
+			}
+		}
+	}
+	return $overrides;
 }
 
 /**
@@ -302,6 +326,25 @@ function designtracePrintJobOutputs($job, $form, $user)
 		return $products[$id]->getNomUrl(1).' <span class="opacitymedium">'.dol_escape_htmltag((string) $products[$id]->label).'</span>';
 	};
 
+	// Stock of a material in the job's warehouse, and what other open jobs reserve of it
+	$stockinfo = null;
+	if (DesignTraceJobStock::isStockManaged() && (int) $job->fk_warehouse > 0) {
+		$stockinfo = function ($productid) use ($db, $job, $langs, &$products) {
+			if (!isset($products[$productid])) {
+				$products[$productid] = new Product($db);
+				$products[$productid]->fetch($productid);
+			}
+			$products[$productid]->load_stock('novirtual');
+			$instock = (float) ($products[$productid]->stock_warehouse[(int) $job->fk_warehouse]->real ?? 0);
+			$reserved = DesignTraceJobStock::getReservedQty($db, $productid, (int) $job->id);
+			return $langs->trans('JobStockInfo', price2num($instock), price2num($reserved));
+		};
+	}
+	$consumption = array();
+	foreach (DesignTraceJobStock::fetchConsumption($db, (int) $job->id) as $line) {
+		$consumption[(int) $line->fk_attempt][] = $line;
+	}
+
 	$outputs = $job->fetchOutputs();
 	print load_fiche_titre($langs->trans('JobOutputs'), '', 'fa-cubes');
 	if (!$outputs) {
@@ -410,6 +453,9 @@ function designtracePrintJobOutputs($job, $form, $user)
 					print '<span class="marginrightonly">'.$productLink($m->fk_product).' × '.price2num($m->qty_planned);
 					print ($m->serial_required ? ' <span class="badge badge-secondary">'.$langs->trans('JobSerialRequired').'</span>' : '');
 					print ($m->reserve ? ' <span class="badge badge-secondary">'.$langs->trans('JobReserve').'</span>' : '');
+					if ($stockinfo) {
+						print ' <span class="opacitymedium small">('.$stockinfo((int) $m->fk_product).')</span>';
+					}
 					if ($edit) {
 						print ' <a href="'.$self.'&action=removematerial&materialid='.((int) $m->id).'&token='.$tok.'">'.img_delete($langs->trans('Remove'), 'class="small"').'</a>';
 					}
@@ -440,6 +486,10 @@ function designtracePrintJobOutputs($job, $form, $user)
 				if ((string) $a->note !== '') {
 					print ' · <span class="opacitymedium">'.dol_escape_htmltag((string) $a->note).'</span>';
 				}
+				foreach ($consumption[(int) $a->id] ?? array() as $line) {
+					print '<br><span class="paddingleft opacitymedium">'.((int) $line->kind === JobConsumption::KIND_WASTE ? $langs->trans('JobStockWaste') : $langs->trans('JobStockUsed')).':</span> ';
+					print $productLink($line->fk_product).' '.price2num($line->qty).((string) $line->batch !== '' ? ' <span class="badge badge-secondary">'.dol_escape_htmltag((string) $line->batch).'</span>' : '');
+				}
 				print '</td></tr>';
 			}
 
@@ -454,6 +504,12 @@ function designtracePrintJobOutputs($job, $form, $user)
 				print ' '.$langs->trans('JobMachineMinutes').' <input type="number" min="0" class="flat width50 right" name="machine_minutes" value="'.($step->planned_minutes !== null ? (int) $step->planned_minutes : '').'">';
 				print ' '.$form->selectarray('failure_reason', $reasons, '', 0, 0, 0, '', 0, 0, 0, '', 'minwidth100');
 				print ' <input type="text" class="flat minwidth200" name="attempt_note" placeholder="'.dol_escape_htmltag($langs->trans('Note')).'">';
+				// Actual use per material: empty = the plan (failed runs: plan × % complete), lot empty = oldest first
+				foreach ($materials as $m) {
+					print '<br><span class="paddingleft">'.$productLink($m->fk_product).'</span>';
+					print ' <input type="text" class="flat width75 right" name="mat_qty['.((int) $m->id).']" placeholder="'.dol_escape_htmltag(price2num($m->qty_planned)).'">';
+					print ' <input type="text" class="flat minwidth150" name="mat_batch['.((int) $m->id).']" placeholder="'.dol_escape_htmltag($langs->trans($m->serial_required ? 'JobSerialPlaceholder' : 'JobLotPlaceholder')).'">';
+				}
 				print ' <input type="submit" class="button smallpaddingimp" value="'.$langs->trans('Save').'"></form>';
 				print '</td></tr>';
 			}
@@ -474,6 +530,8 @@ function designtracePrintJobOutputs($job, $form, $user)
 		}
 		print '</table></div><br>';
 	}
+
+	designtracePrintJobMaterialSummary($job);
 
 	// Add an output
 	if ($edit) {
@@ -500,4 +558,39 @@ function designtracePrintJobOutputs($job, $form, $user)
 		print '</table>';
 		print '<div class="center"><input type="submit" class="button" value="'.$langs->trans('Add').'"></div></form>';
 	}
+}
+
+/**
+ * Materials of the job: planned (per run × runs made) against used and wasted, with their cost
+ *
+ * @param	Job		$job	Job
+ * @return	void
+ */
+function designtracePrintJobMaterialSummary($job)
+{
+	global $langs, $db, $conf;
+
+	$summary = DesignTraceJobStock::getSummary($job);
+	if (!$summary) {
+		return;
+	}
+	print load_fiche_titre($langs->trans('JobMaterialSummary'), '', 'fa-boxes');
+	print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
+	print '<tr class="liste_titre"><td>'.$langs->trans('Product').'</td><td class="right">'.$langs->trans('JobPlanned').'</td><td class="right">'.$langs->trans('JobStockUsed').'</td>';
+	print '<td class="right">'.$langs->trans('JobStockWaste').'</td><td class="right">'.$langs->trans('JobOverPlan').'</td><td class="right">'.$langs->trans('JobCostUsed').'</td><td class="right">'.$langs->trans('JobCostWaste').'</td></tr>';
+	$totalused = $totalwaste = 0.0;
+	foreach ($summary as $productid => $row) {
+		$product = new Product($db);
+		$product->fetch((int) $productid);
+		$actual = $row['used'] + $row['waste'];
+		$over = ($row['planned'] > 0 ? ($actual - $row['planned']) / $row['planned'] * 100 : 0);
+		print '<tr class="oddeven"><td>'.$product->getNomUrl(1).' <span class="opacitymedium">'.dol_escape_htmltag((string) $product->label).'</span></td>';
+		print '<td class="right">'.price2num($row['planned']).'</td><td class="right">'.price2num($row['used']).'</td><td class="right">'.price2num($row['waste']).'</td>';
+		print '<td class="right">'.($row['planned'] > 0 ? price(round($over, 1)).' %' : '').'</td>';
+		print '<td class="right">'.price($row['cost_used'], 0, $langs, 1, -1, -1, $conf->currency).'</td><td class="right">'.price($row['cost_waste'], 0, $langs, 1, -1, -1, $conf->currency).'</td></tr>';
+		$totalused += $row['cost_used'];
+		$totalwaste += $row['cost_waste'];
+	}
+	print '<tr class="liste_total"><td colspan="5">'.$langs->trans('Total').'</td><td class="right">'.price($totalused, 0, $langs, 1, -1, -1, $conf->currency).'</td><td class="right">'.price($totalwaste, 0, $langs, 1, -1, -1, $conf->currency).'</td></tr>';
+	print '</table></div>';
 }

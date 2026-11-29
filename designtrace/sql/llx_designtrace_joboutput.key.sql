@@ -19,3 +19,6 @@ ALTER TABLE llx_designtrace_joboutput ADD CONSTRAINT llx_designtrace_joboutput_f
 ALTER TABLE llx_designtrace_joboutput_dep ADD UNIQUE INDEX uk_designtrace_joboutput_dep (fk_output, fk_depends_on);
 ALTER TABLE llx_designtrace_joboutput_dep ADD CONSTRAINT llx_designtrace_joboutput_dep_fk_output FOREIGN KEY (fk_output) REFERENCES llx_designtrace_joboutput(rowid);
 ALTER TABLE llx_designtrace_joboutput_dep ADD CONSTRAINT llx_designtrace_joboutput_dep_fk_depends_on FOREIGN KEY (fk_depends_on) REFERENCES llx_designtrace_joboutput(rowid);
+
+-- Phase 2 (stock), for databases created before it
+ALTER TABLE llx_designtrace_joboutput ADD COLUMN qty_stocked double(24,8) DEFAULT 0 NOT NULL;

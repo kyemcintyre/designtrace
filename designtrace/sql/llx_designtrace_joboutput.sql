@@ -26,6 +26,7 @@ CREATE TABLE llx_designtrace_joboutput(
 	qty double(24,8) DEFAULT 1 NOT NULL,
 	qty_good double(24,8) DEFAULT 0 NOT NULL,
 	qty_scrap double(24,8) DEFAULT 0 NOT NULL,
+	qty_stocked double(24,8) DEFAULT 0 NOT NULL,	-- put into stock on completion
 	date_creation datetime NOT NULL,
 	tms timestamp DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 	fk_user_creat integer NOT NULL

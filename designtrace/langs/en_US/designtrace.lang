@@ -987,3 +987,26 @@ JobCreateFromRevision = Make it (job)
 JobCreatePrototype = Test print (job)
 JobCreateFromRevisionHelp = New production job with this revision as its first output (a prototype job while the revision is not released)
 JobCreateFromRevisionInfo = %s will be the job's first output (quantity 1); add steps after creating it.
+
+# Production jobs (phase 2: stock)
+JobQtyStocked = Stocked in
+JobStockLabel = %s · %s · attempt %s
+JobStockInLabel = %s · finished %s
+JobStockUsed = Used
+JobStockWaste = Waste
+JobStockInfo = in stock %s, reserved by other jobs %s
+JobLotPlaceholder = Lot (empty = oldest first)
+JobSerialPlaceholder = Serial number(s)
+JobMaterialSummary = Materials: planned and actual
+JobPlanned = Planned
+JobOverPlan = Over plan
+JobCostUsed = Cost used
+JobCostWaste = Cost of waste
+JobReservationShort = %s: the job needs %s, but only %s is available once other jobs' reservations are taken out.
+JobOutputNotStocked = %s was not put into stock: it has no stock product (set one on the output or its component).
+JobOutputSerialNotStocked = %s was not put into stock: its product is serial-tracked; receive it by hand with its serial numbers.
+ErrorJobNoWarehouse = Choose the job's warehouse first: materials and finished parts move through it.
+ErrorJobSerialRequired = Enter the serial number of %s used.
+ErrorJobSerialCount = %s is serial-tracked: %s used, but %s serial numbers given.
+ErrorJobOneLot = %s: give one lot, or leave it empty to take the oldest lots first.
+ErrorJobNotEnoughInLots = Not enough %s in the warehouse's lots (%s missing).

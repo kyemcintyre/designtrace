@@ -145,11 +145,13 @@ class JobOutput extends DesignTraceJobPart
 		"qty" => array("type" => "double(24,8)", "label" => "Qty", "enabled" => "1", 'position' => 80, 'notnull' => 1, "visible" => "1", "default" => "1"),
 		"qty_good" => array("type" => "double(24,8)", "label" => "JobQtyGood", "enabled" => "1", 'position' => 90, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"qty_scrap" => array("type" => "double(24,8)", "label" => "JobQtyScrap", "enabled" => "1", 'position' => 100, 'notnull' => 1, "visible" => "1", "default" => "0"),
+		"qty_stocked" => array("type" => "double(24,8)", "label" => "JobQtyStocked", "enabled" => "1", 'position' => 110, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"date_creation" => array("type" => "datetime", "label" => "DateCreation", "enabled" => "1", 'position' => 500, 'notnull' => 1, "visible" => "-2"),
 		"tms" => array("type" => "timestamp", "label" => "DateModification", "enabled" => "1", 'position' => 501, 'notnull' => 0, "visible" => "-2"),
 		"fk_user_creat" => array("type" => "integer", "label" => "UserAuthor", "enabled" => "1", 'position' => 510, 'notnull' => 1, "visible" => "-2"),
 	);
 	public $rowid;
+	public $qty_stocked;
 	public $fk_job;
 	public $position;
 	public $kind;
@@ -340,5 +342,55 @@ class JobAttempt extends DesignTraceJobPart
 	public $note;
 	public $date_creation;
 	public $tms;
+	public $fk_user_creat;
+}
+
+
+/**
+ * What a job took off the shelf (used or waste, per attempt) or put on it (finished outputs), with its stock movement
+ */
+class JobConsumption extends DesignTraceJobPart
+{
+	/** @var string */
+	public $element = 'jobconsumption';
+	/** @var string */
+	public $table_element = 'designtrace_jobconsumption';
+
+	const KIND_USED = 1;
+	const KIND_WASTE = 2;
+	const KIND_PRODUCED = 3;
+
+	/** @var array<string,array<string,mixed>> */
+	public $fields = array(
+		"rowid" => array("type" => "integer", "label" => "TechnicalID", "enabled" => "1", 'position' => 1, 'notnull' => 1, "visible" => "0"),
+		"fk_job" => array("type" => "integer", "label" => "Job", "enabled" => "1", 'position' => 10, 'notnull' => 1, "visible" => "0"),
+		"fk_step" => array("type" => "integer", "label" => "JobStep", "enabled" => "1", 'position' => 20, 'notnull' => 0, "visible" => "0"),
+		"fk_attempt" => array("type" => "integer", "label" => "JobAttemptNum", "enabled" => "1", 'position' => 30, 'notnull' => 0, "visible" => "0"),
+		"fk_material" => array("type" => "integer", "label" => "JobMaterials", "enabled" => "1", 'position' => 40, 'notnull' => 0, "visible" => "0"),
+		"fk_output" => array("type" => "integer", "label" => "JobOutput", "enabled" => "1", 'position' => 50, 'notnull' => 0, "visible" => "0"),
+		"fk_product" => array("type" => "integer", "label" => "Product", "enabled" => "1", 'position' => 60, 'notnull' => 1, "visible" => "1"),
+		"fk_warehouse" => array("type" => "integer", "label" => "Warehouse", "enabled" => "1", 'position' => 70, 'notnull' => 0, "visible" => "1"),
+		"batch" => array("type" => "varchar(128)", "label" => "Batch", "enabled" => "1", 'position' => 80, 'notnull' => 0, "visible" => "1"),
+		"qty" => array("type" => "double(24,8)", "label" => "Qty", "enabled" => "1", 'position' => 90, 'notnull' => 1, "visible" => "1"),
+		"kind" => array("type" => "integer", "label" => "Type", "enabled" => "1", 'position' => 100, 'notnull' => 1, "visible" => "1"),
+		"unit_cost" => array("type" => "double(24,8)", "label" => "UnitPrice", "enabled" => "1", 'position' => 110, 'notnull' => 0, "visible" => "1"),
+		"fk_stock_mouvement" => array("type" => "integer", "label" => "StockMovement", "enabled" => "1", 'position' => 120, 'notnull' => 0, "visible" => "0"),
+		"date_creation" => array("type" => "datetime", "label" => "DateCreation", "enabled" => "1", 'position' => 500, 'notnull' => 1, "visible" => "-2"),
+		"fk_user_creat" => array("type" => "integer", "label" => "UserAuthor", "enabled" => "1", 'position' => 510, 'notnull' => 1, "visible" => "-2"),
+	);
+	public $rowid;
+	public $fk_job;
+	public $fk_step;
+	public $fk_attempt;
+	public $fk_material;
+	public $fk_output;
+	public $fk_product;
+	public $fk_warehouse;
+	public $batch;
+	public $qty;
+	public $kind;
+	public $unit_cost;
+	public $fk_stock_mouvement;
+	public $date_creation;
 	public $fk_user_creat;
 }
