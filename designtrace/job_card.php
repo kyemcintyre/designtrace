@@ -138,6 +138,11 @@ if (empty($reshook)) {
 	// Workflow, outputs, steps, materials, attempts (each redirects back to the card)
 	$action = designtraceDoJobActions($action, $object, $user);
 
+	// From a revision card: that revision becomes the first output
+	if ($action == 'add' && GETPOSTINT('fromrevision') > 0) {
+		$object->create_from_revision = GETPOSTINT('fromrevision');
+	}
+
 	// Generic add, update, delete only: the job's workflow is its own (above)
 	if (in_array($action, array('add', 'update', 'confirm_delete', 'cancel'), true) || $cancel) {
 		include DOL_DOCUMENT_ROOT.'/core/actions_addupdatedelete.inc.php';
@@ -161,6 +166,13 @@ if ($action == 'create') {
 	print '<form method="POST" action="'.$_SERVER['PHP_SELF'].'">';
 	print '<input type="hidden" name="token" value="'.newToken().'">';
 	print '<input type="hidden" name="action" value="add">';
+	if (GETPOSTINT('fromrevision') > 0) {
+		$fromrev = new ComponentRevision($db);
+		if ($fromrev->fetch(GETPOSTINT('fromrevision')) > 0) {
+			print '<input type="hidden" name="fromrevision" value="'.((int) $fromrev->id).'">';
+			print info_admin($langs->trans('JobCreateFromRevisionInfo', $fromrev->ref), 0, 0, 'info');
+		}
+	}
 	if ($backtopage) {
 		print '<input type="hidden" name="backtopage" value="'.dol_escape_htmltag($backtopage).'">';
 	}

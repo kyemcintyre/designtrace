@@ -200,6 +200,24 @@ class JobTest extends DesignTraceTestCase
 		$this->assertIsObject($job->recordAttempt($this->user, $build, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), (string) $job->error);
 	}
 
+	public function testCreatedFromARevisionGetsItAsFirstOutput()
+	{
+		$draftrev = $this->newRevision($this->newComponent($this->newDesign(), Component::TYPE_PART, 'Proto'));
+		$proto = $this->newJob(array('job_type' => Job::TYPE_PROTOTYPE, 'create_from_revision' => $draftrev->id));
+		$outputs = $proto->fetchOutputs();
+		$this->assertCount(1, $outputs);
+		$this->assertSame((int) $draftrev->id, (int) $outputs[0]->fk_revision);
+
+		$before = $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_job");
+		$internal = new Job($this->db);
+		$internal->job_type = Job::TYPE_INTERNAL;
+		$internal->create_from_revision = $draftrev->id;
+		$this->assertSame(-1, $internal->create($this->user), 'Internal jobs need a released revision');
+		$this->assertSame(0, (int) $internal->id);
+		$this->assertStringContainsString($draftrev->ref, (string) $internal->error);
+		$this->assertSame($before, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_job"), 'No job left behind');
+	}
+
 	public function testEditingAndDeletingADraft()
 	{
 		$job = $this->newJob(array('job_type' => Job::TYPE_INTERNAL));

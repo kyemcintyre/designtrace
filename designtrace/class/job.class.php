@@ -125,6 +125,11 @@ class Job extends CommonObject
 	public $status;
 
 	/**
+	 * @var int Revision to add as the first output on create() (an output of 1, from the revision card)
+	 */
+	public $create_from_revision = 0;
+
+	/**
 	 * Constructor
 	 *
 	 * @param	DoliDB	$db		Database handler
@@ -220,7 +225,24 @@ class Job extends CommonObject
 		}
 		$this->ref = '(PROV)';
 
-		return $this->createCommon($user, $notrigger);
+		$this->db->begin();
+		$result = $this->createCommon($user, $notrigger);
+		if ($result > 0 && (int) $this->create_from_revision > 0) {
+			$output = $this->addOutput($user, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => (int) $this->create_from_revision, 'qty' => 1));
+			if (!is_object($output)) {
+				$error = $this->error;
+				$this->deleteCommon($user, 1);	// By hand: a rollback nested in a caller's transaction does nothing
+				$this->error = $error;
+				$result = -1;
+			}
+		}
+		if ($result > 0) {
+			$this->db->commit();
+			return $result;
+		}
+		$this->db->rollback();
+		$this->id = 0;
+		return -1;
 	}
 
 	/**
