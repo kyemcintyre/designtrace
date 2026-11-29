@@ -480,8 +480,9 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
   bodies streamed with `$otherCurlOptions` (`CURLOPT_INFILE`/`CURLOPT_FILE`): large files never sit in memory. A PUT's
   payload hash is the file's SHA-256, so the store rejects a corrupted upload; the size is read back with HEAD.
   `MAIN_SECURITY_MAXFILESIZE_DOWNLOADED`, when set, also caps reads from S3.
-- `ComponentRevision::addFile(..., $location)`: an S3 upload waits in `dir_temp` (a failed upload never overwrites the
-  file it replaces); the key needs the row id, so a replaced file is uploaded before any write and a new row is inserted
+- `ComponentRevision::addFile(..., $location)`: an S3 upload, and any upload replacing a file, waits in `dir_temp` (a
+  failed upload or save never overwrites the file it replaces; a local replacement moves into place once its record is
+  saved); the key needs the row id, so a replaced file is uploaded before any write and a new row is inserted
   first and deleted by hand if the upload fails (never rely on rollback: nested in a caller's transaction it does
   nothing, which is how the tests run; `moveFileStorage()` puts the record back by hand for the same reason). S3 files have no local
   copy and no `ecm_files` entry. `moveFileStorage()` (right `storage manage`, released revisions too: content unchanged;
@@ -518,7 +519,9 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   output it waits on is incomplete), `JobStep` (type print/machine/post-process/paint/assemble/QC, `fk_resource`, planned
   minutes, status to do/doing/done/skipped), `JobMaterial` (product, qty per run in the stock unit, serial, reserve),
   `JobAttempt` (num, result success/failed/partial, % complete, good/scrap, machine minutes, failure reason code from
-  `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good).
+  `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good). No attempt on a done or skipped step;
+  `recordAttempt()` locks the step row (`FOR UPDATE`) while it takes the next attempt number. Stock-in movement labels
+  keep the real output name (`getOutputLabel(..., false)`).
 - Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
 - Confidential designs: `Job::isRevisionHidden()` (Design::userCanSee via revision → component → design);
   `getOutputLabel($output, $forUser)` shows "Confidential part" to users who cannot see the design (null = the current

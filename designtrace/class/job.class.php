@@ -1083,6 +1083,9 @@ class Job extends CommonObject
 		if (!$output || !$this->canRecord()) {
 			return $this->setErrorAndFail($langs->trans('ErrorJobBadStatus', $this->ref));
 		}
+		if ($step->isFinished()) {
+			return $this->setErrorAndFail($langs->trans('ErrorJobStepFinished', $step->label));
+		}
 		if (!in_array($result, array(JobAttempt::RESULT_SUCCESS, JobAttempt::RESULT_FAILED, JobAttempt::RESULT_PARTIAL), true)) {
 			return $this->setErrorAndFail($langs->trans('ErrorBadValueForParameter', (string) $result, $langs->transnoentitiesnoconv('JobAttemptResult')));
 		}
@@ -1114,6 +1117,14 @@ class Job extends CommonObject
 		}
 
 		$this->db->begin();
+		// The step's row is locked while its next attempt number is taken (two phones recording at once)
+		$sql = "SELECT rowid, status FROM ".$this->db->prefix()."designtrace_jobstep WHERE rowid = ".((int) $step->id)." FOR UPDATE";
+		$resql = $this->db->query($sql);
+		$locked = ($resql ? $this->db->fetch_object($resql) : null);
+		if (!$locked || in_array((int) $locked->status, array(JobStep::STATUS_DONE, JobStep::STATUS_SKIPPED), true)) {
+			$this->db->rollback();
+			return $this->setErrorAndFail($locked ? $langs->trans('ErrorJobStepFinished', $step->label) : $this->db->lasterror());
+		}
 		$sql = "SELECT MAX(num) as num FROM ".$this->db->prefix()."designtrace_jobattempt WHERE fk_step = ".((int) $step->id);
 		$resql = $this->db->query($sql);
 		$obj = ($resql ? $this->db->fetch_object($resql) : null);

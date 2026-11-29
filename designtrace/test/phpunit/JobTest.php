@@ -180,6 +180,13 @@ class JobTest extends DesignTraceTestCase
 		$this->assertSame(1, $job->setStepStatus($this->user, $paint, JobStep::STATUS_SKIPPED), (string) $job->error);
 		$out->fetch($out->id);
 		$this->assertEquals(1, (float) $out->qty_good);
+		$this->assertSame(-1, $job->recordAttempt($this->user, $paint, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), 'No attempt on a skipped step');
+		$this->assertStringContainsString('finished or skipped', (string) $job->error);
+		$this->assertSame(1, $job->setStepStatus($this->user, $print, JobStep::STATUS_DONE), (string) $job->error);
+		$this->assertSame(-1, $job->recordAttempt($this->user, $print, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), 'Nor on a finished one');
+		$this->assertSame(1, $job->setStepStatus($this->user, $print, JobStep::STATUS_TODO), (string) $job->error);
+		$this->assertIsObject($job->recordAttempt($this->user, $print, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), 'Back to To do: recorded again');
+		$job->fetch($job->id);
 		$this->assertSame(1, $job->setDone($this->user), (string) $job->error);
 	}
 

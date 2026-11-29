@@ -1131,3 +1131,4 @@ ErrorStorageUnavailable = The file store is not reachable just now. Try again la
 JobConfidentialPart = Confidential part
 ErrorJobConfidentialRevision = This revision belongs to a confidential design you cannot see.
 JobRateFieldMissing = Machines have no hourly rate field yet: DesignTrace was turned on before the Resource module. Switch DesignTrace off and on again (Setup > Modules) to add it.
+ErrorJobStepFinished = %s is already finished or skipped: set it back to To do to record another attempt.

@@ -241,7 +241,7 @@ class DesignTraceJobStock
 				}
 				$batch = (string) $job->ref;
 			}
-			$label = $langs->transnoentities('JobStockInLabel', $job->ref, $job->getOutputLabel($output));
+			$label = $langs->transnoentities('JobStockInLabel', $job->ref, $job->getOutputLabel($output, false));	// Stored: the real name
 			if (self::post($user, $job, $product, (int) $job->fk_warehouse, $qty, $batch, true, $label, array('fk_output' => $output->id, 'kind' => JobConsumption::KIND_PRODUCED)) < 0) {
 				return -1;
 			}
