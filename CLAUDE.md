@@ -495,7 +495,7 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (phase 1 in progress: data layer built, no pages yet)
+## Production jobs (phase 1 in progress: data layer and pages built)
 
 Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
 `storage manage` is 21021791.
@@ -514,7 +514,12 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `JobAttempt` (num, result success/failed/partial, % complete, good/scrap, machine minutes, failure reason code from
   `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good).
 - Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
-- Next: 1b pages (card, list, menu), 1c create from order/ticket/revision; phase 2 stock.
+- Pages (1b): `job_list.php` (filters, open jobs by default), `job_card.php` (Module Builder add/edit/delete through
+  `actions_addupdatedelete.inc.php` only; workflow and parts through `designtraceDoJobActions()`), blocks in
+  `lib/designtrace_job.lib.php` (`designtracePrintJobOutputs()`: outputs with progress and dependencies, route, planned
+  materials, attempts, add forms; machines through the Resource module when enabled; revisions entered by ref). Left menu
+  Production jobs. Tests: `JobTest` (class), `JobCardTest` (blocks).
+- Next: 1c create from order/ticket/revision; phase 2 stock.
 
 ## Module Builder pitfalls (24.0.2)
 
