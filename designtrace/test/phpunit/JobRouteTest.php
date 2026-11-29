@@ -32,6 +32,8 @@ class JobRouteTest extends DesignTraceTestCase
 		$product->ref = 'ZZ-'.$label.'-'.mt_rand(100000, 999999);
 		$product->label = $label;
 		$product->type = $type;	// Services by default: no stock needed to plan them
+		$product->status = 1;	// On sale (orders refuse products that are not)
+		$product->status_buy = 1;
 		$this->assertOk($product->create($this->user), $product, 'Create product');
 		return $product;
 	}
