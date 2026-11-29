@@ -17,7 +17,7 @@ the project.
 
 ## Requirements
 
-- Dolibarr 24.0+
+- Dolibarr 24.0.2+
 - PHP 8.1+
 - MariaDB 10.3+ / MySQL 5.7.7+
 

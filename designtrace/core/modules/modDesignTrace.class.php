@@ -176,7 +176,7 @@ class modDesignTrace extends DolibarrModules
 		// Prerequisites
 		$this->phpmin = array(8, 1); // Minimum version of PHP required by module
 		// $this->phpmax = array(8, 0); // Maximum version of PHP required by module
-		$this->need_dolibarr_version = array(24, 0); // Minimum version of Dolibarr required by module
+		$this->need_dolibarr_version = array(24, 0, 2); // Minimum version of Dolibarr required by module
 		// $this->max_dolibarr_version = array(19, -3); // Maximum version of Dolibarr required by module
 		$this->need_javascript_ajax = 0;
 

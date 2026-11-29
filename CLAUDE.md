@@ -33,7 +33,7 @@ each step before the next, and wants **whole files** shown when a file changes, 
   - Dev-only credentials. `DOLI_INSTANCE_UNIQUE_ID` can be overridden in `.devcontainer/.env`.
   - Reset to a clean install: `docker compose down -v` in `.devcontainer/` on the host.
   - Debug: "Listen for Xdebug" in VS Code, then `?XDEBUG_TRIGGER=1` on the page URL.
-- Minimum supported Dolibarr is **24.0** (production runs 24.0.2 on PHP 8.1, so keep code
+- Minimum supported Dolibarr is **24.0.2** (production runs 24.0.2 on PHP 8.1, so keep code
   PHP 8.1-compatible).
 - **Never commit** CAD files, database dumps or real customer data; `.gitignore` blocks
   `*.FCStd`, `*.step`, `*.sql`, `*.tgz` etc. (test fixtures only under `tests/fixtures/`).

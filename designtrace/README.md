@@ -36,7 +36,7 @@ or automation: revisions and files are managed by hand.
 
 ## Requirements
 
-- Dolibarr 24.0 or later
+- Dolibarr 24.0.2 or later
 - PHP 8.1 or later
 - MariaDB 10.3+ / MySQL 5.7.7+
 
