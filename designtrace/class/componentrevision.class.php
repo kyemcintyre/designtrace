@@ -640,6 +640,14 @@ class ComponentRevision extends CommonObject
 			return $this->setErrorAndFail($langs->trans('ErrorRevisionUsedAsChild', $this->ref, implode(', ', $parents)));
 		}
 
+		// Objects in S3, deleted once the records are gone
+		$s3keys = array();
+		$sql = "SELECT storage_key FROM ".$this->db->prefix()."designtrace_revisionfile WHERE fk_revision = ".((int) $this->id)." AND storage = 's3'";
+		$resql = $this->db->query($sql);
+		while ($resql && ($obj = $this->db->fetch_object($resql))) {
+			$s3keys[] = (string) $obj->storage_key;
+		}
+
 		$this->db->begin();
 		$result = 1;
 		foreach (array('designtrace_revisionfile' => 'fk_revision', 'designtrace_componentlink' => 'fk_parent', 'designtrace_docaccess' => 'fk_revision') as $table => $column) {
@@ -654,6 +662,14 @@ class ComponentRevision extends CommonObject
 		if ($result > 0) {
 			$this->db->commit();
 			$this->deleteDocumentsDir();
+			if ($s3keys) {
+				dol_include_once('/designtrace/class/storage.class.php');
+				foreach ($s3keys as $key) {
+					if (!DesignTraceStorage::deleteObject($key)) {
+						dol_syslog(__METHOD__.' S3 object '.$key.' of '.$this->ref.' not deleted: '.DesignTraceStorage::$error, LOG_WARNING);
+					}
+				}
+			}
 		} else {
 			$this->db->rollback();
 		}
@@ -1433,17 +1449,26 @@ class ComponentRevision extends CommonObject
 	 *	@param	string		$origname	Original file name
 	 *	@param	int			$role		RevisionFile::ROLE_*, 0 to guess from the file
 	 *	@param	int<0,1>	$isupload	1 for an HTTP upload, 0 to move a local file (scripts, tests)
+	 *	@param	string		$location	DesignTraceStorage::LOCAL or ::S3, '' for the setup's default
 	 *	@return	RevisionFile|int<-1,-1>	The file record, or -1 if KO (see $this->error)
 	 */
-	public function addFile(User $user, $srcpath, $origname, $role = 0, $isupload = 1)
+	public function addFile(User $user, $srcpath, $origname, $role = 0, $isupload = 1, $location = '')
 	{
 		global $langs;
 
 		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';
 		dol_include_once('/designtrace/class/revisionfile.class.php');
+		dol_include_once('/designtrace/class/storage.class.php');
 		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
 
 		$this->warnings = array();
+		$location = ($location === '' ? DesignTraceStorage::getDefaultLocation() : $location);
+		if (!in_array($location, array(DesignTraceStorage::LOCAL, DesignTraceStorage::S3), true)) {
+			return $this->setErrorAndFail($langs->trans('ErrorBadValueForParameter', $location, $langs->transnoentitiesnoconv('StorageLocation')));
+		}
+		if ($location === DesignTraceStorage::S3 && !DesignTraceStorage::isS3Available()) {
+			return $this->setErrorAndFail($langs->trans('ErrorStorageS3NotSetUp'));
+		}
 		if ($this->isLocked()) {
 			return $this->setErrorAndFail($langs->trans('ErrorRevisionFilesLocked', $this->ref));
 		}
@@ -1490,31 +1515,83 @@ class ComponentRevision extends CommonObject
 			$existing->fetch((int) $obj->rowid);
 		}
 
-		$res = dol_move_uploaded_file($srcpath, $dir.'/'.$filename, 1, 0, 0, 0, 'userfile', $dir, $isupload ? 0 : 1);
+		// A file going to S3 waits in a temporary directory, so a failed upload never overwrites the file it replaces
+		$movedir = $dir;
+		if ($location === DesignTraceStorage::S3) {
+			global $conf;
+			$movedir = $conf->designtrace->dir_temp.'/upload-'.dol_hash(uniqid((string) mt_rand(), true), 'md5');
+			if (dol_mkdir($movedir) < 0) {
+				return $this->setErrorAndFail($langs->trans('ErrorCanNotCreateDir', $movedir));
+			}
+		}
+		$res = dol_move_uploaded_file($srcpath, $movedir.'/'.$filename, 1, 0, 0, 0, 'userfile', $movedir, $isupload ? 0 : 1);
 		if (is_numeric($res) && (int) $res == 2) {
 			$filename .= '.noexe';
 		} elseif (!is_numeric($res) || (int) $res <= 0) {
+			if ($movedir !== $dir) {
+				dol_delete_dir_recursive($movedir);
+			}
 			return $this->setErrorAndFail($langs->trans(is_numeric($res) ? 'ErrorFileNotUploaded' : (string) preg_replace('/:.*$/', '', (string) $res)).' ('.$origname.')');
 		}
-		$fullpath = $dir.'/'.$filename;
+		$fullpath = $movedir.'/'.$filename;
 
 		$file = ($existing ? $existing : new RevisionFile($this->db));
+		$oldkey = ($existing && $existing->storage === DesignTraceStorage::S3 ? (string) $existing->storage_key : '');
 		$file->fk_revision = $this->id;
 		$file->filename = $filename;
 		$file->role = ($role ? (int) $role : RevisionFile::guessRole($filename, $fullpath));
 		$file->format = substr(strtolower(pathinfo($filename, PATHINFO_EXTENSION)), 0, 16);
 		$file->filesize = (int) filesize($fullpath);
 		$file->sha256 = hash_file('sha256', $fullpath);
+		$file->storage = DesignTraceStorage::LOCAL;
+		$file->storage_key = null;
+		$this->db->begin();
 		$result = ($existing ? $file->update($user) : $file->create($user));
+		if ($result > 0 && $location === DesignTraceStorage::S3) {
+			// The key needs the record's id, so the upload comes after the insert, inside the same transaction
+			$key = DesignTraceStorage::upload($fullpath, $file, $this->getEntityId());
+			if ($key === '') {
+				$this->db->rollback();
+				dol_delete_dir_recursive($movedir);
+				return $this->setErrorAndFail($langs->trans('ErrorStorageS3Upload', $filename, DesignTraceStorage::$error));
+			}
+			$file->storage = DesignTraceStorage::S3;
+			$file->storage_key = $key;
+			$result = $file->update($user);
+			if ($result <= 0) {
+				DesignTraceStorage::deleteObject($key);
+			}
+		}
 		if ($result <= 0) {
-			dol_delete_file($fullpath, 0, 0, 0, $this);
+			$this->db->rollback();
+			if ($movedir !== $dir) {
+				dol_delete_dir_recursive($movedir);
+			} else {
+				dol_delete_file($fullpath, 0, 0, 0, $this);
+			}
 			$this->setErrorsFromObject($file);
 			return -1;
 		}
-		if ($existing) {
-			$this->warnings[] = $langs->trans('RevisionFileReplaced', $filename);
+		$this->db->commit();
+		if ($oldkey !== '' && $oldkey !== (string) $file->storage_key && !DesignTraceStorage::deleteObject($oldkey)) {
+			$this->warnings[] = $langs->trans('WarningStorageS3OldObjectKept', $oldkey, DesignTraceStorage::$error);
+		}
+		if ($file->storage === DesignTraceStorage::S3) {
+			// Kept in the bucket only: no local copy (a local file it replaced goes), no entry in core's documents index
+			dol_delete_dir_recursive($movedir);
+			if (file_exists($dir.'/'.$filename)) {
+				dol_delete_file($dir.'/'.$filename, 0, 0, 0, $this);
+			}
+			$this->removeFromDocumentsIndex($filename);
+		} elseif ($existing) {
+			if ($oldkey !== '') {
+				addFileIntoDatabaseIndex($dir, $filename, $origname, 'uploaded', 0, $this);
+			}
 		} else {
 			addFileIntoDatabaseIndex($dir, $filename, $origname, 'uploaded', 0, $this);
+		}
+		if ($existing) {
+			$this->warnings[] = $langs->trans('RevisionFileReplaced', $filename);
 		}
 
 		return $file;
@@ -1576,10 +1653,19 @@ class ComponentRevision extends CommonObject
 				return -1;
 			}
 		}
-		$fullpath = $this->getFilesDir().'/'.$file->filename;
-		if (file_exists($fullpath) && !dol_delete_file($fullpath, 0, 0, 0, $this)) {
-			$this->db->rollback();
-			return $this->setErrorAndFail($langs->trans('ErrorFailToDeleteFile', $file->filename));
+		dol_include_once('/designtrace/class/storage.class.php');
+		if ($file->storage === DesignTraceStorage::S3) {
+			if (!DesignTraceStorage::deleteObject((string) $file->storage_key)) {
+				$this->db->rollback();
+				return $this->setErrorAndFail($langs->trans('ErrorStorageS3Delete', $file->filename, DesignTraceStorage::$error));
+			}
+			DesignTraceStorage::forgetCache($file);
+		} else {
+			$fullpath = $this->getFilesDir().'/'.$file->filename;
+			if (file_exists($fullpath) && !dol_delete_file($fullpath, 0, 0, 0, $this)) {
+				$this->db->rollback();
+				return $this->setErrorAndFail($langs->trans('ErrorFailToDeleteFile', $file->filename));
+			}
 		}
 		$this->db->commit();
 
@@ -1642,10 +1728,12 @@ class ComponentRevision extends CommonObject
 			}
 		}
 
+		dol_include_once('/designtrace/class/storage.class.php');
+		$ins3 = ($file->storage === DesignTraceStorage::S3);	// Its object key does not depend on the name
 		$dir = $this->getFilesDir();
 		$oldpath = $dir.'/'.$oldname;
 		$newpath = $dir.'/'.$newname;
-		if (!is_file($oldpath)) {
+		if (!$ins3 && !is_file($oldpath)) {
 			return $this->setErrorAndFail($langs->trans('ErrorRenameFileMissing', $oldname));
 		}
 		// Another file of the revision, or something on disk, already has the name (a case-only
@@ -1656,7 +1744,7 @@ class ComponentRevision extends CommonObject
 		if (!$resql) {
 			return $this->setErrorAndFail($this->db->lasterror());
 		}
-		if ($this->db->num_rows($resql) > 0 || file_exists($newpath)) {
+		if ($this->db->num_rows($resql) > 0 || (!$ins3 && file_exists($newpath))) {
 			return $this->setErrorAndFail($langs->trans('ErrorRenameFileExists', $newname));
 		}
 
@@ -1688,12 +1776,14 @@ class ComponentRevision extends CommonObject
 			}
 		}
 		// Last, so a failure leaves the disk as it was and the transaction rolls back
-		if (!@rename($oldpath, $newpath)) {
+		if (!$ins3 && !@rename($oldpath, $newpath)) {
 			$this->db->rollback();
 			return $this->setErrorAndFail($langs->trans('ErrorFailToRenameFile', $oldpath, $newpath));
 		}
 		if (!$this->db->commit()) {
-			@rename($newpath, $oldpath);
+			if (!$ins3) {
+				@rename($newpath, $oldpath);
+			}
 			return -1;
 		}
 
@@ -1703,12 +1793,16 @@ class ComponentRevision extends CommonObject
 	/**
 	 *	Check the files on disk against their records
 	 *
-	 *	@return	array{files:array<int,string>,untracked:string[]}|int<-1,-1>	Per record id 'ok', 'changed' or 'missing', and files on disk without a record; -1 if KO
+	 *	Files kept in S3 are checked by their size in the bucket (the store checked the SHA-256 on upload);
+	 *	'error' when the bucket cannot be reached.
+	 *
+	 *	@return	array{files:array<int,string>,untracked:string[]}|int<-1,-1>	Per record id 'ok', 'changed', 'missing' or 'error', and files on disk without a record; -1 if KO
 	 */
 	public function verifyFiles()
 	{
 		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';
 		dol_include_once('/designtrace/class/revisionfile.class.php');
+		dol_include_once('/designtrace/class/storage.class.php');
 
 		$records = (new RevisionFile($this->db))->fetchAllForRevision($this->id);
 		if (!is_array($records)) {
@@ -1720,7 +1814,9 @@ class ComponentRevision extends CommonObject
 		foreach ($records as $file) {
 			$known[] = $file->filename;
 			$fullpath = $dir.'/'.$file->filename;
-			if (!is_file($fullpath)) {
+			if ($file->storage === DesignTraceStorage::S3) {
+				$result['files'][$file->id] = DesignTraceStorage::checkObject($file);
+			} elseif (!is_file($fullpath)) {
 				$result['files'][$file->id] = 'missing';
 			} elseif (hash_file('sha256', $fullpath) !== $file->sha256) {
 				$result['files'][$file->id] = 'changed';
@@ -1735,6 +1831,160 @@ class ComponentRevision extends CommonObject
 		}
 
 		return $result;
+	}
+
+	/**
+	 *	Move a file between the local disk and S3. Allowed on released revisions too: the content and its
+	 *	SHA-256 stay the same (an S3 file is downloaded and checked before it is written back locally).
+	 *	The caller checks the "storage manage" right. The move is logged as an event on the revision.
+	 *
+	 *	@param	User			$user		User moving it
+	 *	@param	RevisionFile	$file		File of this revision
+	 *	@param	string			$target		DesignTraceStorage::LOCAL or ::S3
+	 *	@return	int<-1,1>					>0 if moved, 0 if already there, <0 if KO
+	 */
+	public function moveFileStorage(User $user, $file, $target)
+	{
+		global $langs;
+
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';
+		dol_include_once('/designtrace/class/storage.class.php');
+		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
+
+		if ((int) $file->fk_revision !== (int) $this->id) {
+			return $this->setErrorAndFail($langs->trans('ErrorRecordNotFound'));
+		}
+		if (!in_array($target, array(DesignTraceStorage::LOCAL, DesignTraceStorage::S3), true)) {
+			return $this->setErrorAndFail($langs->trans('ErrorBadValueForParameter', $target, $langs->transnoentitiesnoconv('StorageLocation')));
+		}
+		if ($file->storage === $target) {
+			return 0;
+		}
+		if (!DesignTraceStorage::isS3Available()) {
+			return $this->setErrorAndFail($langs->trans('ErrorStorageS3NotSetUp'));
+		}
+		$dir = $this->getFilesDir();
+		$localpath = $dir.'/'.$file->filename;
+		$locations = DesignTraceStorage::getLocations();
+
+		if ($target === DesignTraceStorage::S3) {
+			if (!is_file($localpath)) {
+				return $this->setErrorAndFail($langs->trans('ErrorRenameFileMissing', $file->filename));
+			}
+			if (hash_file('sha256', $localpath) !== $file->sha256) {
+				return $this->setErrorAndFail($langs->trans('ErrorStorageHashMismatch', $file->filename));
+			}
+			$key = DesignTraceStorage::upload($localpath, $file, $this->getEntityId());
+			if ($key === '') {
+				return $this->setErrorAndFail($langs->trans('ErrorStorageS3Upload', $file->filename, DesignTraceStorage::$error));
+			}
+			$this->db->begin();
+			$file->storage = DesignTraceStorage::S3;
+			$file->storage_key = $key;
+			if ($file->update($user) <= 0 || $this->logStorageMove($user, $file, $locations[DesignTraceStorage::LOCAL], $locations[DesignTraceStorage::S3]) <= 0) {
+				$this->db->rollback();
+				DesignTraceStorage::deleteObject($key);
+				$file->storage = DesignTraceStorage::LOCAL;
+				$file->storage_key = null;
+				return -1;
+			}
+			$this->db->commit();
+			// Only once the record says S3: a failure here leaves a stray local copy, never a lost file
+			dol_delete_file($localpath, 0, 0, 0, $this);
+			$this->removeFromDocumentsIndex($file->filename);
+			return 1;
+		}
+
+		// S3 -> local: download (checked against the SHA-256), then switch the record, then delete the object
+		$cached = DesignTraceStorage::getReadablePath($file, $this);
+		if ($cached === '') {
+			return $this->setErrorAndFail($langs->trans('ErrorStorageS3Download', $file->filename, DesignTraceStorage::$error));
+		}
+		if (file_exists($localpath)) {
+			return $this->setErrorAndFail($langs->trans('ErrorRenameFileExists', $file->filename));
+		}
+		if (dol_mkdir($dir) < 0 || !@copy($cached, $localpath)) {
+			return $this->setErrorAndFail($langs->trans('ErrorCanNotCreateDir', $dir));
+		}
+		$oldkey = (string) $file->storage_key;
+		$this->db->begin();
+		$file->storage = DesignTraceStorage::LOCAL;
+		$file->storage_key = null;
+		if ($file->update($user) <= 0 || $this->logStorageMove($user, $file, $locations[DesignTraceStorage::S3], $locations[DesignTraceStorage::LOCAL]) <= 0) {
+			$this->db->rollback();
+			@unlink($localpath);
+			$file->storage = DesignTraceStorage::S3;
+			$file->storage_key = $oldkey;
+			return -1;
+		}
+		$this->db->commit();
+		addFileIntoDatabaseIndex($dir, $file->filename, $file->filename, 'uploaded', 0, $this);
+		DesignTraceStorage::forgetCache($file);
+		if (!DesignTraceStorage::deleteObject($oldkey)) {
+			$this->warnings[] = $langs->trans('WarningStorageS3OldObjectKept', $oldkey, DesignTraceStorage::$error);
+		}
+		return 1;
+	}
+
+	/**
+	 *	Log a storage move as an event on the revision
+	 *
+	 *	@param	User			$user	User
+	 *	@param	RevisionFile	$file	File moved
+	 *	@param	string			$from	Label of the old location
+	 *	@param	string			$to		Label of the new location
+	 *	@return	int						>0 if OK, <0 if KO
+	 */
+	private function logStorageMove(User $user, $file, $from, $to)
+	{
+		global $langs;
+
+		require_once DOL_DOCUMENT_ROOT.'/comm/action/class/actioncomm.class.php';
+		$now = dol_now();
+		$event = new ActionComm($this->db);
+		$event->type_code = 'AC_OTH_AUTO';
+		$event->code = 'AC_DESIGNTRACE_FILE_STORAGE';
+		$event->label = $langs->transnoentities('EventRevisionFileStorageMoved', $file->filename, $from, $to);
+		$event->note_private = $langs->transnoentities('EventRevisionFileStorageMovedNote', $file->filename, $this->ref, $from, $to, $file->sha256);
+		$event->datep = $now;
+		$event->datef = $now;
+		$event->percentage = -1;
+		$event->userownerid = $user->id;
+		$event->authorid = $user->id;
+		$event->elementtype = $this->element.'@'.$this->module;
+		$event->fk_element = $this->id;
+		if ($event->create($user) <= 0) {
+			$this->setErrorsFromObject($event);
+			return -1;
+		}
+		return 1;
+	}
+
+	/**
+	 *	Remove a file's entry from core's documents index (files kept in S3 have no local copy to index)
+	 *
+	 *	@param	string	$filename	File name
+	 *	@return	void
+	 */
+	private function removeFromDocumentsIndex($filename)
+	{
+		$relpath = trim(preg_replace('/^'.preg_quote(DOL_DATA_ROOT, '/').'/', '', $this->getFilesDir()), '/');
+		$sql = "DELETE FROM ".$this->db->prefix()."ecm_files WHERE filepath = '".$this->db->escape($relpath)."'";
+		$sql .= " AND filename = '".$this->db->escape($filename)."' AND entity = ".((int) $this->getEntityId());
+		if (!$this->db->query($sql)) {
+			dol_syslog(__METHOD__.' '.$this->db->lasterror(), LOG_WARNING);
+		}
+	}
+
+	/**
+	 *	Entity of the revision (the current one when multicompany is off)
+	 *
+	 *	@return	int
+	 */
+	public function getEntityId()
+	{
+		global $conf;
+		return (int) (empty($this->entity) ? $conf->entity : $this->entity);
 	}
 
 	/**

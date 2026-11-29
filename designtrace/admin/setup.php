@@ -168,6 +168,39 @@ $item->fieldAttr['min'] = '1';
 $item->helpText = $langs->trans('DESIGNTRACE_MAX_UPLOAD_MBTooltip', RevisionFile::formatSize($phplimit));
 $item->cssClass = 'maxwidth100';
 
+// File storage: revision files on the local disk (default) or in an S3 bucket, chosen per file
+dol_include_once('/designtrace/class/storage.class.php');
+$formSetup->newItem('FileStorageSetup')->setAsTitle();
+$item = $formSetup->newItem('DESIGNTRACE_STORAGE_DEFAULT')->setAsSelect(DesignTraceStorage::getLocations());
+$item->defaultFieldValue = DesignTraceStorage::LOCAL;
+$item->helpText = $langs->trans('DESIGNTRACE_STORAGE_DEFAULTTooltip');
+$item = $formSetup->newItem('DESIGNTRACE_S3_ENDPOINT');
+$item->fieldAttr['placeholder'] = 'https://s3.ap-southeast-2.amazonaws.com';
+$item->helpText = $langs->trans('DESIGNTRACE_S3_ENDPOINTTooltip');
+$item->cssClass = 'minwidth400';
+$item = $formSetup->newItem('DESIGNTRACE_S3_REGION');
+$item->fieldAttr['placeholder'] = 'us-east-1';
+$item->helpText = $langs->trans('DESIGNTRACE_S3_REGIONTooltip');
+$formSetup->newItem('DESIGNTRACE_S3_BUCKET');
+$item = $formSetup->newItem('DESIGNTRACE_S3_PREFIX');
+$item->fieldAttr['placeholder'] = 'designtrace';
+$item->helpText = $langs->trans('DESIGNTRACE_S3_PREFIXTooltip');
+// Names ending in _KEY are stored encrypted by Dolibarr
+$item = $formSetup->newItem('DESIGNTRACE_S3_ACCESS_KEY');
+$item->cssClass = 'minwidth300';
+$item = $formSetup->newItem('DESIGNTRACE_S3_SECRET_KEY')->setAsGenericPassword();
+$item->cssClass = 'minwidth300';
+$item = $formSetup->newItem('DESIGNTRACE_S3_VIRTUAL_HOST')->setAsYesNo();
+$item->helpText = $langs->trans('DESIGNTRACE_S3_VIRTUAL_HOSTTooltip');
+$item = $formSetup->newItem('DESIGNTRACE_S3_LOCAL_NETWORK')->setAsYesNo();
+$item->helpText = $langs->trans('DESIGNTRACE_S3_LOCAL_NETWORKTooltip');
+$item = $formSetup->newItem('DESIGNTRACE_S3_CACHE_HOURS');
+$item->fieldAttr['placeholder'] = (string) DesignTraceStorage::DEFAULT_CACHE_HOURS;
+$item->fieldAttr['type'] = 'number';
+$item->fieldAttr['min'] = '0';
+$item->helpText = $langs->trans('DESIGNTRACE_S3_CACHE_HOURSTooltip', DesignTraceStorage::DEFAULT_CACHE_HOURS);
+$item->cssClass = 'maxwidth100';
+
 // Customer access
 $formSetup->newItem('ClientAccessSetup')->setAsTitle();
 
@@ -327,6 +360,18 @@ if ($action == 'updateMask') {
 	}
 }
 
+// Check the S3 settings: write, read back and delete a small object
+if ($action == 'tests3') {
+	$client = DesignTraceS3Client::fromSetup();
+	if ($client === null) {
+		setEventMessages($langs->trans('ErrorStorageS3NotSetUp'), null, 'errors');
+	} elseif ($client->testConnection(DesignTraceStorage::getPrefix())) {
+		setEventMessages($langs->trans('StorageS3TestOk', $client->bucket), null, 'mesgs');
+	} else {
+		setEventMessages($langs->trans('StorageS3TestFailed', $client->error), null, 'errors');
+	}
+}
+
 $action = 'edit';
 
 
@@ -368,6 +413,22 @@ if (!empty($formSetup->items)) {
 	print $formSetup->generateOutput(true);
 	print '<br>';
 }
+
+// File storage: files per location and the S3 check
+$counts = array(DesignTraceStorage::LOCAL => 0, DesignTraceStorage::S3 => 0);
+$resql = $db->query("SELECT storage, COUNT(rowid) as nb FROM ".$db->prefix()."designtrace_revisionfile GROUP BY storage");
+while ($resql && ($obj = $db->fetch_object($resql))) {
+	$counts[(string) $obj->storage] = (int) $obj->nb;
+}
+$locations = DesignTraceStorage::getLocations();
+print '<div class="opacitymedium">'.$langs->trans('StorageFileCounts', $counts[DesignTraceStorage::LOCAL], $counts[DesignTraceStorage::S3]).'</div>';
+print '<div class="tabsAction">';
+if (DesignTraceS3Client::fromSetup() !== null) {
+	print '<a class="butAction" href="'.$_SERVER['PHP_SELF'].'?action=tests3&token='.newToken().'">'.$langs->trans('StorageS3Test').'</a>';
+} else {
+	print '<span class="butActionRefused classfortooltip" title="'.dolPrintHTMLForAttribute($langs->trans('ErrorStorageS3NotSetUp')).'">'.$langs->trans('StorageS3Test').'</span>';
+}
+print '</div>';
 
 
 $refGenerationObjects = array();

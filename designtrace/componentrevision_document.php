@@ -119,6 +119,7 @@ $permissiontoread = $user->hasRight('designtrace', 'componentrevision', 'read');
 $permissiontoadd = $user->hasRight('designtrace', 'componentrevision', 'write');
 $permissiontodeletelocked = $user->hasRight('designtrace', 'componentrevision', 'deletereleasedfile');
 $permissiontomanagevisibility = $user->hasRight('designtrace', 'componentrevision', 'managevisibility');
+$permissiontomanagestorage = $user->hasRight('designtrace', 'storage', 'manage');
 
 if ($user->socid > 0) {
 	accessforbidden(); // External users only get files through the portals (phase 5)
@@ -161,6 +162,9 @@ $visibilities = array(
 );
 $maxbytes = RevisionFile::getMaxUploadBytes();
 $verifyresult = null;
+dol_include_once('/designtrace/class/storage.class.php');
+$s3available = DesignTraceStorage::isS3Available();
+$locations = DesignTraceStorage::getLocations();
 
 
 /*
@@ -182,6 +186,9 @@ if (empty($reshook)) {
 			setEventMessages($langs->trans('ErrorFieldRequired', $langs->transnoentitiesnoconv('File')), null, 'errors');
 		} else {
 			$role = GETPOSTINT('role');
+			// Choosing where the files go needs the storage right; otherwise they go to the default location
+			$location = ($permissiontomanagestorage ? GETPOST('storage', 'aZ09') : '');
+			$location = (isset($locations[$location]) ? $location : '');
 			foreach ($_FILES['userfile']['name'] as $i => $origname) {
 				if ($origname === '') {
 					continue;
@@ -195,7 +202,7 @@ if (empty($reshook)) {
 					setEventMessages($langs->trans('ErrorFileNotUploaded').' ('.$origname.')', null, 'errors');
 					continue;
 				}
-				$result = $object->addFile($user, $_FILES['userfile']['tmp_name'][$i], $origname, $role, 1);
+				$result = $object->addFile($user, $_FILES['userfile']['tmp_name'][$i], $origname, $role, 1, $location);
 				if (is_object($result)) {
 					if (!in_array($langs->trans('RevisionFileReplaced', $result->filename), $object->warnings, true)) {
 						setEventMessages($langs->trans('RevisionFileAdded', $result->filename), null, 'mesgs');
@@ -248,6 +255,22 @@ if (empty($reshook)) {
 			} else {
 				setEventMessages($filerecord->error, $filerecord->errors, 'errors');
 			}
+		}
+		header('Location: '.$selfurl);
+		exit;
+	}
+
+	// Move a file between the local disk and S3 (released revisions too: the content does not change)
+	if ($action == 'setstorage' && $permissiontomanagestorage && is_object($filerecord)) {
+		$target = GETPOST('storage', 'aZ09');
+		$result = $object->moveFileStorage($user, $filerecord, $target);
+		if ($result > 0) {
+			setEventMessages($langs->trans('RevisionFileStorageMoved', $filerecord->filename, $locations[$target]), null, 'mesgs');
+			if (!empty($object->warnings)) {
+				setEventMessages(null, $object->warnings, 'warnings');
+			}
+		} elseif ($result < 0) {
+			setEventMessages($object->error, $object->errors, 'errors');
 		}
 		header('Location: '.$selfurl);
 		exit;
@@ -392,6 +415,7 @@ print '<td>'.$form->textwithpicto($langs->trans('FileRole'), $langs->trans('File
 print '<td>'.$form->textwithpicto($langs->trans('FileVisibility'), $langs->trans('FileVisibilityHelp')).'</td>';
 print '<td class="center">'.$langs->trans('Format').'</td>';
 print '<td class="right">'.$langs->trans('Size').'</td>';
+print '<td>'.$form->textwithpicto($langs->trans('StorageLocation'), $langs->trans('StorageLocationHelp')).'</td>';
 print '<td>'.$langs->trans('SHA256').'</td>';
 if ($previous) {
 	print '<td>'.$langs->trans('FileComparedToPrevious', $previous->rev).'</td>';
@@ -410,7 +434,9 @@ foreach ($records as $file) {
 	print '<tr class="oddeven">';
 
 	print '<td class="tdoverflowmax300">';
-	print '<a href="'.$downloadbase.urlencode($reldir.$file->filename).'" title="'.dol_escape_htmltag($file->filename).'">'.img_mime($file->filename, '', 'pictofixedwidth').dol_escape_htmltag($file->filename).'</a>';
+	// Files kept in S3 are not on disk for document.php: they are served by the module's own page
+	$fileurl = ($file->storage === DesignTraceStorage::S3 ? dol_buildpath('/designtrace/revisionfile_download.php', 1).'?id='.((int) $file->id) : $downloadbase.urlencode($reldir.$file->filename));
+	print '<a href="'.$fileurl.'" title="'.dol_escape_htmltag($file->filename).'">'.img_mime($file->filename, '', 'pictofixedwidth').dol_escape_htmltag($file->filename).'</a>';
 	print '</td>';
 
 	print '<td class="nowraponall">';
@@ -454,6 +480,22 @@ foreach ($records as $file) {
 
 	print '<td class="center">'.dol_escape_htmltag(strtoupper((string) $file->format)).'</td>';
 	print '<td class="right nowraponall">'.RevisionFile::formatSize((int) $file->filesize).'</td>';
+	print '<td class="nowraponall">';
+	if ($permissiontomanagestorage && $s3available) {
+		print '<form method="POST" action="'.$selfurl.'" class="inline-block">';
+		print '<input type="hidden" name="token" value="'.newToken().'">';
+		print '<input type="hidden" name="action" value="setstorage">';
+		print '<input type="hidden" name="fileid" value="'.((int) $file->id).'">';
+		print '<select class="flat minwidth100" name="storage" id="storage_'.((int) $file->id).'" onchange="this.form.submit()">';
+		foreach ($locations as $lockey => $loclabel) {
+			print '<option value="'.dol_escape_htmltag($lockey).'"'.($file->storage === $lockey ? ' selected' : '').'>'.dol_escape_htmltag($loclabel).'</option>';
+		}
+		print '</select>';
+		print '</form>';
+	} else {
+		print dol_escape_htmltag($locations[$file->storage] ?? $file->storage);
+	}
+	print '</td>';
 	print '<td class="nowraponall"><span class="classfortooltip" title="'.dol_escape_htmltag($file->sha256).'">'.dol_escape_htmltag(substr($file->sha256, 0, 12)).'…</span></td>';
 
 	if ($previous) {
@@ -481,7 +523,7 @@ foreach ($records as $file) {
 
 	if (is_array($verifyresult)) {
 		$status = isset($verifyresult['files'][$file->id]) ? $verifyresult['files'][$file->id] : 'missing';
-		$statusmap = array('ok' => array('RevisionFileStatusOk', 'status4'), 'changed' => array('RevisionFileStatusChanged', 'status8'), 'missing' => array('RevisionFileStatusMissing', 'status8'));
+		$statusmap = array('ok' => array('RevisionFileStatusOk', 'status4'), 'changed' => array('RevisionFileStatusChanged', 'status8'), 'missing' => array('RevisionFileStatusMissing', 'status8'), 'error' => array('RevisionFileStatusStorageError', 'status8'));
 		print '<td class="center">'.dolGetStatus($langs->trans($statusmap[$status][0]), $langs->trans($statusmap[$status][0]), '', $statusmap[$status][1], 5).'</td>';
 	}
 
@@ -496,9 +538,9 @@ foreach ($records as $file) {
 	print '</tr>';
 }
 if (empty($records)) {
-	print '<tr class="oddeven"><td colspan="12"><span class="opacitymedium">'.$langs->trans('None').'</span></td></tr>';
+	print '<tr class="oddeven"><td colspan="13"><span class="opacitymedium">'.$langs->trans('None').'</span></td></tr>';
 } else {
-	print '<tr class="liste_total"><td colspan="4">'.$langs->trans('Total').': '.count($records).'</td><td class="right nowraponall">'.RevisionFile::formatSize($totalsize).'</td><td colspan="'.(4 + ($previous ? 1 : 0) + (is_array($verifyresult) ? 1 : 0)).'"></td></tr>';
+	print '<tr class="liste_total"><td colspan="4">'.$langs->trans('Total').': '.count($records).'</td><td class="right nowraponall">'.RevisionFile::formatSize($totalsize).'</td><td colspan="'.(5 + ($previous ? 1 : 0) + (is_array($verifyresult) ? 1 : 0)).'"></td></tr>';
 }
 print '</table>';
 print '</div>';
@@ -554,6 +596,11 @@ if ($canedit) {
 	print '<tr><td>'.$form->textwithpicto($langs->trans('FileRole'), $langs->trans('FileRoleHelp')).'</td><td>';
 	print $form->selectarray('role', array(0 => $langs->trans('FileRoleAuto')) + $roles, 0, 0, 0, 0, '', 0, 0, 0, '', 'minwidth200');
 	print '</td></tr>';
+	if ($permissiontomanagestorage && $s3available) {
+		print '<tr><td>'.$form->textwithpicto($langs->trans('StorageLocation'), $langs->trans('StorageLocationHelp')).'</td><td>';
+		print $form->selectarray('storage', $locations, DesignTraceStorage::getDefaultLocation(), 0, 0, 0, '', 0, 0, 0, '', 'minwidth200');
+		print '</td></tr>';
+	}
 	print '</table>';
 	print '<div class="center"><span class="opacitymedium small">'.$langs->trans('RevisionFilesAddHelp').'</span><br>';
 	print '<input type="submit" class="button" value="'.dol_escape_htmltag($langs->trans('Upload')).'"></div>';

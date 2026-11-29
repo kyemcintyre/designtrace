@@ -27,8 +27,9 @@ require_once DOL_DOCUMENT_ROOT.'/core/class/commonobject.class.php';
 /**
  *	One file of a component revision.
  *
- *	The file itself lives in the revision's documents directory; this record holds what the
- *	module needs to know about it: its role, format, size, SHA-256 and client visibility.
+ *	The file itself lives in the revision's documents directory or in the S3 bucket ($storage, see
+ *	DesignTraceStorage); this record holds what the module needs to know about it: its role, format,
+ *	size, SHA-256, client visibility and where it is kept.
  *	Files are added, replaced and deleted through ComponentRevision (addFile(), deleteFile()),
  *	which enforces the lock on released revisions.
  */
@@ -91,6 +92,8 @@ class RevisionFile extends CommonObject
 		"filesize" => array("type" => "integer", "label" => "Size", "enabled" => "1", 'position' => 50, 'notnull' => 0, "visible" => "1"),
 		"sha256" => array("type" => "varchar(64)", "label" => "SHA256", "enabled" => "1", 'position' => 60, 'notnull' => 1, "visible" => "1", "index" => "1"),
 		"visibility" => array("type" => "integer", "label" => "FileVisibility", "enabled" => "1", 'position' => 70, 'notnull' => 1, "visible" => "1", "default" => "0", "arrayofkeyval" => array("0" => "FileVisibilityHidden", "1" => "FileVisibilityNow", "2" => "FileVisibilityOnCompletion")),
+		"storage" => array("type" => "varchar(16)", "label" => "StorageLocation", "enabled" => "1", 'position' => 80, 'notnull' => 1, "visible" => "1", "default" => "local", "arrayofkeyval" => array("local" => "StorageLocal", "s3" => "StorageS3")),
+		"storage_key" => array("type" => "varchar(255)", "label" => "StorageKey", "enabled" => "1", 'position' => 81, 'notnull' => 0, "visible" => "-2"),
 		"date_creation" => array("type" => "datetime", "label" => "DateCreation", "enabled" => "1", 'position' => 500, 'notnull' => 1, "visible" => "-2"),
 		"tms" => array("type" => "timestamp", "label" => "DateModification", "enabled" => "1", 'position' => 501, 'notnull' => 0, "visible" => "-2"),
 		"fk_user_creat" => array("type" => "integer:User:user/class/user.class.php", "label" => "UserAuthor", "enabled" => "1", 'position' => 510, 'notnull' => 1, "visible" => "-2", "foreignkey" => "user.rowid"),
@@ -105,6 +108,14 @@ class RevisionFile extends CommonObject
 	public $filesize;
 	public $sha256;
 	public $visibility;
+	/**
+	 * @var string	DesignTraceStorage::LOCAL (the revision's documents directory) or DesignTraceStorage::S3
+	 */
+	public $storage = 'local';
+	/**
+	 * @var ?string	Object key in the S3 bucket when $storage is s3
+	 */
+	public $storage_key;
 	public $date_creation;
 	public $tms;
 	public $fk_user_creat;

@@ -316,19 +316,26 @@ class DesignTraceClientAccess
 	}
 
 	/**
-	 * Full path of a file on disk
+	 * Local path to read a file from: its place on disk, or for a file kept in S3 a cached copy
+	 * (see DesignTraceStorage::getReadablePath())
 	 *
 	 * @param	DoliDB		$db		Database handler
 	 * @param	stdClass	$row	Row from fetchVisibleFiles()
-	 * @return	string				Path, '' if the revision cannot be loaded
+	 * @return	string				Path, '' if the revision or the file cannot be loaded or read from S3
 	 */
 	public static function getFilePath($db, $row)
 	{
+		dol_include_once('/designtrace/class/revisionfile.class.php');
+		dol_include_once('/designtrace/class/storage.class.php');
 		$revision = new ComponentRevision($db);
 		if ($revision->fetch((int) $row->rev_id) <= 0) {
 			return '';
 		}
-		return $revision->getFilesDir().'/'.$row->filename;
+		$file = new RevisionFile($db);
+		if (empty($row->file_id) || $file->fetch((int) $row->file_id) <= 0 || (int) $file->fk_revision !== (int) $revision->id) {
+			return $revision->getFilesDir().'/'.$row->filename;
+		}
+		return DesignTraceStorage::getReadablePath($file, $revision);
 	}
 
 	/**

@@ -24,6 +24,8 @@ CREATE TABLE llx_designtrace_revisionfile(
 	filesize bigint,
 	sha256 char(64) NOT NULL,
 	visibility integer DEFAULT 0 NOT NULL,
+	storage varchar(16) DEFAULT 'local' NOT NULL,
+	storage_key varchar(255),
 	date_creation datetime NOT NULL,
 	tms timestamp DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 	fk_user_creat integer NOT NULL,
