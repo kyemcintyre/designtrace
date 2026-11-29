@@ -495,10 +495,26 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (rights only so far)
+## Production jobs (phase 1 in progress: data layer built, no pages yet)
 
-Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86) are declared ahead of the Job object (spec section
-"Production jobs (MO extension)"); `storage manage` is 21021791.
+Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
+`storage manage` is 21021791.
+
+- `Job` (`class/job.class.php`, `llx_designtrace_job`): `job_type` 1 order (needs a validated order, takes its customer and
+  project) / 2 internal / 3 prototype / 4 rework (needs a ticket, `billable` 0 = warranty; only rework can be warranty),
+  `stock_in` + `fk_warehouse`, `fk_source_job`. Draft `(PROVn)` → Ready (`setReady()`: every output has a step and a usable
+  revision; numbered `JOB-0001` by `mod_job_standard`, setting `DESIGNTRACE_JOB_ADDON`) → In progress (`start()`, also by
+  starting a step or recording an attempt) → Done (`setDone()`: good qty >= qty on every output; `reopen()` back) → Closed;
+  Cancelled from Draft/Ready/In progress. Only drafts are deleted. Never `origin` as a field name (core uses it).
+- Parts (`class/joblines.class.php`, changed only through `Job`): `JobOutput` (kind 1 order line of the job's order, qty from
+  the line / 2 revision + qty / 3 product or label; `qty_good` = good of the last non-skipped step, `qty_scrap` = all steps,
+  `recomputeOutput()`), dependencies `llx_designtrace_joboutput_dep` (no cycles; a step cannot start or record while an
+  output it waits on is incomplete), `JobStep` (type print/machine/post-process/paint/assemble/QC, `fk_resource`, planned
+  minutes, status to do/doing/done/skipped), `JobMaterial` (product, qty per run in the stock unit, serial, reserve),
+  `JobAttempt` (num, result success/failed/partial, % complete, good/scrap, machine minutes, failure reason code from
+  `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good).
+- Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
+- Next: 1b pages (card, list, menu), 1c create from order/ticket/revision; phase 2 stock.
 
 ## Module Builder pitfalls (24.0.2)
 
