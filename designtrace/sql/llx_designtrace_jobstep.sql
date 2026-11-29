@@ -23,6 +23,7 @@ CREATE TABLE llx_designtrace_jobstep(
 	fk_resource integer,					-- machine (Dolibarr resource)
 	planned_minutes integer,
 	status smallint DEFAULT 0 NOT NULL,		-- 0 to do, 1 doing, 2 done, 3 skipped
+	queue_position integer,					-- order in its machine's queue (empty = after the ordered ones)
 	date_start datetime,
 	date_end datetime,
 	date_creation datetime NOT NULL,

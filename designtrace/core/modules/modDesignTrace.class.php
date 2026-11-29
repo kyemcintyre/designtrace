@@ -797,6 +797,20 @@ class modDesignTrace extends DolibarrModules
 			'target' => '',
 			'user' => 2,
 		);
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=designtrace,fk_leftmenu=designtrace_job',
+			'type' => 'left',
+			'titre' => 'JobMachineQueue',
+			'mainmenu' => 'designtrace',
+			'leftmenu' => 'designtrace_machinequeue',
+			'url' => '/designtrace/machine_queue.php',
+			'langs' => 'designtrace@designtrace',
+			'position' => 1000 + $r,
+			'enabled' => 'isModEnabled("designtrace")',
+			'perms' => '$user->hasRight("designtrace", "job", "read")',
+			'target' => '',
+			'user' => 2,
+		);
 		/* BEGIN MODULEBUILDER LEFTMENU LICENCE */
 		$this->menu[$r++] = array(
 			'fk_menu' => 'fk_mainmenu=designtrace',

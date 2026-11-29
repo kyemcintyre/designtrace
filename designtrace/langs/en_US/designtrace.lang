@@ -1098,3 +1098,24 @@ ErrorJobChargeNotSuggested = This overrun is no longer suggested (already approv
 ErrorJobChargeQty = The quantity must be more than 0 and at most %s.
 JobLastCost = Last job cost
 JobLastCostDetail = per unit on %s (%s good)
+
+#
+# Production jobs (phase 6: machine queue)
+#
+JobMachineQueue = Machine queue
+JobQueuePosition = Queue position
+JobQueueHelp = Steps of Ready and In progress jobs, per machine. Drag a card to put the queue in order, or onto another machine to move the step there (steps not started only). The shop floor follows this order.
+JobQueueResourceOff = The Resource module is off: machines are Dolibarr resources, so every step is shown under "No machine".
+JobQueueNoMachine = No machine and no step in a queue.
+JobQueueNoMachineColumn = No machine
+JobQueueCount = %s steps · %s
+JobQueueOnlyThis = Only this machine
+JobQueueAllMachines = All machines
+JobQueueEmpty = Nothing queued.
+JobQueueWaiting = Waiting (%s)
+JobQueueAttempts = %s attempts
+JobQueueMoveUp = Move up
+JobQueueMoveDown = Move down
+JobQueueSaveFailed = The new order could not be saved; the page will reload.
+ErrorJobQueueStepNotQueued = Step %s is not in a queue (its job is not Ready or In progress).
+ErrorJobQueueMoveStarted = A step already started stays on its machine.

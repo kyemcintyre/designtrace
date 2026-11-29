@@ -210,6 +210,7 @@ class JobStep extends DesignTraceJobPart
 		"fk_resource" => array("type" => "integer", "label" => "JobMachine", "enabled" => "1", 'position' => 50, 'notnull' => 0, "visible" => "1"),
 		"planned_minutes" => array("type" => "integer", "label" => "JobPlannedMinutes", "enabled" => "1", 'position' => 60, 'notnull' => 0, "visible" => "1"),
 		"status" => array("type" => "integer", "label" => "Status", "enabled" => "1", 'position' => 70, 'notnull' => 1, "visible" => "1", "default" => "0"),
+		"queue_position" => array("type" => "integer", "label" => "JobQueuePosition", "enabled" => "1", 'position' => 75, 'notnull' => 0, "visible" => "0"),
 		"date_start" => array("type" => "datetime", "label" => "DateStart", "enabled" => "1", 'position' => 80, 'notnull' => 0, "visible" => "1"),
 		"date_end" => array("type" => "datetime", "label" => "DateEnd", "enabled" => "1", 'position' => 90, 'notnull' => 0, "visible" => "1"),
 		"date_creation" => array("type" => "datetime", "label" => "DateCreation", "enabled" => "1", 'position' => 500, 'notnull' => 1, "visible" => "-2"),
@@ -224,6 +225,7 @@ class JobStep extends DesignTraceJobPart
 	public $fk_resource;
 	public $planned_minutes;
 	public $status;
+	public $queue_position;
 	public $date_start;
 	public $date_end;
 	public $date_creation;

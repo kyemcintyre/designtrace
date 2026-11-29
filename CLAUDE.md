@@ -495,7 +495,7 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (phases 1-5 built: data, pages, creation, stock, routes, shop floor, costing)
+## Production jobs (phases 1-6 built: data, pages, creation, stock, routes, shop floor, costing, machine queue)
 
 Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
 `storage manage` is 21021791.
@@ -568,7 +568,15 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
   Block on the job card (not drafts). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
   Done/Closed job with good parts of it). Tests: `JobCostTest`.
-- Next: phase 6 machine queue board.
+- Machine queue (phase 6, `machine_queue.php`, `class/jobqueue.class.php` `DesignTraceJobQueue`,
+  `lib/designtrace_jobqueue.lib.php`, `js/machinequeue.js`, `css/machinequeue.css`, column `jobstep.queue_position`):
+  `fetchBoard()` = a column per resource (plus "No machine", key 0) of to-do/doing steps of Ready/In progress jobs; doing
+  first, then `queue_position` (unset after, oldest Ready job first). A step whose output waits on another, or that is not
+  its output's first unfinished step, is listed apart as waiting. Drag and drop posts the dropped column's order
+  (`action=reorder&ajax=1`, JSON) to `reorder()` (right `job write`): named steps get positions 10, 20..., the rest keep
+  their order after; a step dropped on another machine moves there (not once started). Arrow buttons (`move()`) for touch
+  and no-JS. The shop floor's "Up next" follows `queue_position`. Left menu "Machine queue". Tests: `JobQueueTest`.
+- Next: phase 7 customer progress (API first, then the Web portal) and estimator stats in the staff API.
 
 ## Module Builder pitfalls (24.0.2)
 

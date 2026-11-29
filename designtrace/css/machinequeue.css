@@ -1,0 +1,97 @@
+/* Copyright (C) 2026		Kye McIntyre
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/* Machine queue board (designtrace/machine_queue.php): one column per machine, scrolling sideways */
+
+.dt-board {
+	display: flex;
+	gap: 12px;
+	overflow-x: auto;
+	align-items: flex-start;
+	padding-bottom: 12px;
+}
+.dt-column {
+	flex: 0 0 290px;
+	background: var(--colorbacklinepair2, #f4f4f4);
+	border-radius: 8px;
+	padding: 8px;
+}
+.dt-column-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
+	padding: 4px 4px 8px;
+}
+.dt-column-title {
+	font-weight: 600;
+}
+.dt-column-meta {
+	font-size: 0.9em;
+}
+.dt-list, .dt-list-waiting {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	min-height: 40px;
+}
+.dt-card {
+	background: var(--colorbackbody, #fff);
+	border: 1px solid #ddd;
+	border-left: 4px solid #10b981;
+	border-radius: 6px;
+	padding: 8px 10px;
+	margin-bottom: 8px;
+}
+.dt-card[draggable="true"] {
+	cursor: grab;
+}
+.dt-card-doing {
+	border-left-color: #2563eb;
+}
+.dt-card-waiting {
+	border-left-color: #f59e0b;
+	opacity: 0.8;
+}
+.dt-dragging {
+	opacity: 0.4;
+}
+.dt-card-title {
+	font-weight: 600;
+}
+.dt-card-sub, .dt-card-meta, .dt-card-wait {
+	margin-top: 2px;
+}
+.dt-card-wait {
+	color: #92400e;
+}
+.dt-card-actions {
+	margin-top: 6px;
+	text-align: right;
+}
+.dt-arrow {
+	background: none;
+	border: 0;
+	padding: 4px 6px;
+	cursor: pointer;
+}
+.dt-empty {
+	padding: 10px 4px;
+}
+.dt-waiting summary {
+	cursor: pointer;
+	padding: 4px;
+}

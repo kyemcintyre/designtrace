@@ -20,3 +20,7 @@ ALTER TABLE llx_designtrace_jobmaterial ADD INDEX idx_designtrace_jobmaterial_fk
 ALTER TABLE llx_designtrace_jobmaterial ADD CONSTRAINT llx_designtrace_jobmaterial_fk_step FOREIGN KEY (fk_step) REFERENCES llx_designtrace_jobstep(rowid);
 ALTER TABLE llx_designtrace_jobattempt ADD UNIQUE INDEX uk_designtrace_jobattempt_num (fk_step, num);
 ALTER TABLE llx_designtrace_jobattempt ADD CONSTRAINT llx_designtrace_jobattempt_fk_step FOREIGN KEY (fk_step) REFERENCES llx_designtrace_jobstep(rowid);
+
+-- Phase 6 (machine queue), for databases created before it
+ALTER TABLE llx_designtrace_jobstep ADD COLUMN queue_position integer;
+ALTER TABLE llx_designtrace_jobstep ADD INDEX idx_designtrace_jobstep_queue (fk_resource, queue_position);

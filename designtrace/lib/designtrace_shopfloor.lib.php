@@ -101,6 +101,13 @@ function designtraceShopfloorQueue($db, $resourceId = 0)
 			}
 		}
 	}
+	// Next steps in the machine queue's order (machine_queue.php); steps never ordered after them, as found
+	$rank = function ($item) {
+		return ($item['step']->queue_position === null || $item['step']->queue_position === '' ? PHP_INT_MAX : (int) $item['step']->queue_position);
+	};
+	usort($next, function ($a, $b) use ($rank) {
+		return $rank($a) <=> $rank($b);
+	});
 	return array_merge($doing, $next);
 }
 
