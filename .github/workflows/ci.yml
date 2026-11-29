@@ -80,7 +80,7 @@ jobs:
       - name: Run the tests
         run: |
           docker compose -f .github/ci/docker-compose.yml exec -T -u www-data dolibarr \
-            php /var/www/html/custom/designtrace/test/phpunit/run-tests.php --do-not-cache-result --display-deprecations
+            php /var/www/html/custom/designtrace/test/phpunit/run-tests.php --do-not-cache-result --display-deprecations --display-warnings
 
       - name: Dolibarr logs
         if: failure()
