@@ -1546,21 +1546,40 @@ class ComponentRevision extends CommonObject
 		$file->storage = DesignTraceStorage::LOCAL;
 		$file->storage_key = null;
 		$this->db->begin();
-		$result = ($existing ? $file->update($user) : $file->create($user));
-		if ($result > 0 && $location === DesignTraceStorage::S3) {
-			// The key needs the record's id, so the upload comes after the insert, inside the same transaction
+		// The object key needs the record's id: a replaced file has one, so it is uploaded before anything is
+		// written; a new record is inserted first and removed by hand if the upload fails (a rollback nested in
+		// a caller's transaction does nothing)
+		$result = 1;
+		$key = '';
+		if ($existing && $location === DesignTraceStorage::S3) {
+			$key = DesignTraceStorage::upload($fullpath, $file, $this->getEntityId());
+			$result = ($key === '' ? -2 : 1);
+		}
+		if ($result > 0) {
+			if ($key !== '') {
+				$file->storage = DesignTraceStorage::S3;
+				$file->storage_key = $key;
+			}
+			$result = ($existing ? $file->update($user) : $file->create($user));
+		}
+		if ($result > 0 && !$existing && $location === DesignTraceStorage::S3) {
 			$key = DesignTraceStorage::upload($fullpath, $file, $this->getEntityId());
 			if ($key === '') {
-				$this->db->rollback();
-				dol_delete_dir_recursive($movedir);
-				return $this->setErrorAndFail($langs->trans('ErrorStorageS3Upload', $filename, DesignTraceStorage::$error));
+				$file->delete($user);
+				$result = -2;
+			} else {
+				$file->storage = DesignTraceStorage::S3;
+				$file->storage_key = $key;
+				$result = $file->update($user);
 			}
-			$file->storage = DesignTraceStorage::S3;
-			$file->storage_key = $key;
-			$result = $file->update($user);
-			if ($result <= 0) {
-				DesignTraceStorage::deleteObject($key);
-			}
+		}
+		if ($result == -2) {
+			$this->db->rollback();
+			dol_delete_dir_recursive($movedir);
+			return $this->setErrorAndFail($langs->trans('ErrorStorageS3Upload', $filename, DesignTraceStorage::$error));
+		}
+		if ($result <= 0 && $key !== '' && $key !== $oldkey) {
+			DesignTraceStorage::deleteObject($key);
 		}
 		if ($result <= 0) {
 			$this->db->rollback();
@@ -1882,10 +1901,12 @@ class ComponentRevision extends CommonObject
 			$file->storage = DesignTraceStorage::S3;
 			$file->storage_key = $key;
 			if ($file->update($user) <= 0 || $this->logStorageMove($user, $file, $locations[DesignTraceStorage::LOCAL], $locations[DesignTraceStorage::S3]) <= 0) {
-				$this->db->rollback();
-				DesignTraceStorage::deleteObject($key);
+				// Put the record back by hand too: a rollback nested in a caller's transaction does nothing
 				$file->storage = DesignTraceStorage::LOCAL;
 				$file->storage_key = null;
+				$file->update($user);
+				$this->db->rollback();
+				DesignTraceStorage::deleteObject($key);
 				return -1;
 			}
 			$this->db->commit();
@@ -1911,10 +1932,11 @@ class ComponentRevision extends CommonObject
 		$file->storage = DesignTraceStorage::LOCAL;
 		$file->storage_key = null;
 		if ($file->update($user) <= 0 || $this->logStorageMove($user, $file, $locations[DesignTraceStorage::S3], $locations[DesignTraceStorage::LOCAL]) <= 0) {
-			$this->db->rollback();
-			@unlink($localpath);
 			$file->storage = DesignTraceStorage::S3;
 			$file->storage_key = $oldkey;
+			$file->update($user);
+			$this->db->rollback();
+			@unlink($localpath);
 			return -1;
 		}
 		$this->db->commit();

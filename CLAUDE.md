@@ -481,7 +481,9 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
   payload hash is the file's SHA-256, so the store rejects a corrupted upload; the size is read back with HEAD.
   `MAIN_SECURITY_MAXFILESIZE_DOWNLOADED`, when set, also caps reads from S3.
 - `ComponentRevision::addFile(..., $location)`: an S3 upload waits in `dir_temp` (a failed upload never overwrites the
-  file it replaces), the key needs the row id so the upload is inside the insert's transaction. S3 files have no local
+  file it replaces); the key needs the row id, so a replaced file is uploaded before any write and a new row is inserted
+  first and deleted by hand if the upload fails (never rely on rollback: nested in a caller's transaction it does
+  nothing, which is how the tests run; `moveFileStorage()` puts the record back by hand for the same reason). S3 files have no local
   copy and no `ecm_files` entry. `moveFileStorage()` (right `storage manage`, released revisions too: content unchanged;
   local→S3 re-checks the SHA-256 first, S3→local downloads and checks it; event `AC_DESIGNTRACE_FILE_STORAGE`).
   `deleteFile()`, `renameFile()`, `verifyFiles()` (S3: HEAD size, `missing`, `changed`, `error` when unreachable) and
