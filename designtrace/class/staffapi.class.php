@@ -677,7 +677,7 @@ class DesignTraceStaff
 	 * @param	DoliDB	$db			Database handler
 	 * @param	Design	$design		Design (the caller has checked the staff user may see it)
 	 * @param	int		$socid		Customer the delivered flags are for (0 = the design's own customer)
-	 * @return	array<string,mixed>	id, ref, label, tree (components, as GET customers/{socid}/designs/{designid}), roots
+	 * @return	array<string,mixed>	id, ref, label, tree (components, as GET customers/{socid}/designs/{designid}, each with `flag`: null, `needs_update` or `indirect`), roots
 	 */
 	public static function fetchDesignOverview($db, $design, $socid = 0)
 	{
@@ -729,7 +729,7 @@ class DesignTraceStaff
 			while ($resql && ($c = $db->fetch_object($resql))) {
 				$nodes[(int) $c->rowid] = array('id' => (int) $c->rowid, 'ref' => $c->ref, 'label' => (string) $c->label, 'type' => $typenames[(int) $c->type] ?? 'part',
 					'drawing_type' => ((int) $c->type === 2 ? (int) $c->drawing_type : null), 'design_id' => (int) $c->fk_design, 'design_ref' => $c->design_ref,
-					'external' => ((int) $c->fk_design !== $designid), 'held_revision' => null, 'delivered_revision' => null,
+					'external' => ((int) $c->fk_design !== $designid), 'flag' => null, 'held_revision' => null, 'delivered_revision' => null,
 					'current_revision' => (isset($current[(int) $c->rowid]) ? (int) $current[(int) $c->rowid] : null), 'newer_revision' => false, 'revisions' => array(), 'children' => array());
 			}
 			$files = array();
@@ -754,6 +754,13 @@ class DesignTraceStaff
 				if ($isdelivered) {
 					$nodes[$comp]['delivered_revision'] = (int) $r->rowid;
 				}
+			}
+		}
+		// Needs update / indirectly affected, from the active links of each component's current revision
+		$flagnames = array(ComponentLink::FLAG_NEEDS_UPDATE => 'needs_update', ComponentLink::FLAG_INDIRECT => 'indirect');
+		foreach (ComponentLink::getComponentFlags($db, array_keys($nodes)) as $compid => $flag) {
+			if (isset($nodes[$compid], $flagnames[$flag])) {
+				$nodes[$compid]['flag'] = $flagnames[$flag];
 			}
 		}
 		$childof = array();

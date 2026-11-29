@@ -266,6 +266,27 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		$this->assertSame(ComponentLink::FLAG_ACKNOWLEDGED, $res['flag_status']);
 	}
 
+	public function testOverviewShowsNeedsUpdateFlags()
+	{
+		$design = $this->newDesign(array(), true);
+		$asm = $this->newComponent($design, Component::TYPE_ASSEMBLY, 'ZZ asm');
+		$part = $this->newComponent($design, Component::TYPE_PART, 'ZZ part');
+		$partRev = $this->newRevision($part, true);
+		$asmRev = $this->newRevision($asm);
+		$this->newLink($asmRev, $partRev, ComponentLink::TYPE_USES, 1);
+		$this->release($asmRev);
+		$flags = function () use ($design, $asm, $part) {
+			$byid = array();
+			foreach ($this->api->getStaffDesignOverview($design->id)['tree'] as $node) {
+				$byid[$node['id']] = $node['flag'];
+			}
+			return array($byid[$asm->id], $byid[$part->id]);
+		};
+		$this->assertSame(array(null, null), $flags());
+		$this->newRevision($part, true);	// a newer part revision flags the assembly
+		$this->assertSame(array('needs_update', null), $flags());
+	}
+
 	public function testLogComponentTime()
 	{
 		$project = $this->newProject();
