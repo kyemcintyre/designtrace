@@ -41,7 +41,7 @@ if ($step === 'core') {
 	// Customer codes generated automatically (tests create customers with code 'auto')
 	dolibarr_set_const($db, 'SOCIETE_CODECLIENT_ADDON', 'mod_codeclient_monkey', 'chaine', 0, '', $conf->entity);
 	$modules = array('modSociete', 'modProduct', 'modService', 'modPropale', 'modCommande', 'modFacture', 'modProjet',
-		'modTicket', 'modBom', 'modMrp', 'modAgenda', 'modApi');
+		'modTicket', 'modBom', 'modMrp', 'modAgenda', 'modApi', 'modStock', 'modExpedition', 'modFournisseur', 'modProductBatch', 'modResource');
 } elseif ($step === 'designtrace') {
 	$modules = array('modDesignTrace');
 } else {

@@ -82,7 +82,11 @@ class ActionsDesignTrace extends CommonHookActions
 
 		$contexts = explode(':', $parameters['context']);
 		if (in_array('ticketcard', $contexts)) {
+			$this->addJobButton($object);
 			return $this->addRaiseEcoButton($object);
+		}
+		if (in_array('ordercard', $contexts)) {
+			$this->addJobButton($object);
 		}
 		if (!in_array('propalcard', $contexts) && !in_array('ordercard', $contexts)) {
 			return 0;
@@ -109,6 +113,34 @@ class ActionsDesignTrace extends CommonHookActions
 		print dolGetButtonAction('', $langs->trans('DesignCreateFromThis'), 'default', $url, '', true);
 
 		return 0;
+	}
+
+
+	/**
+	 *	"Production job" on an order card (a job for that order) or a ticket card (a rework job for that ticket)
+	 *
+	 *	@param	CommonObject	$object		Order or ticket shown
+	 *	@return	void
+	 */
+	private function addJobButton($object)
+	{
+		global $langs, $user;
+
+		dol_include_once('/designtrace/class/job.class.php');
+		if (!isModEnabled('designtrace') || empty($object->id) || !$user->hasRight('designtrace', 'job', 'write')) {
+			return;
+		}
+		$langs->load('designtrace@designtrace');
+		$url = dol_buildpath('/designtrace/job_card.php', 1).'?action=create';
+		if ($object->element == 'commande') {
+			// Validated or in progress orders only
+			if (!in_array((int) $object->status, array(1, 2), true)) {
+				return;
+			}
+			print dolGetButtonAction('', $langs->trans('JobCreateFromOrder'), 'default', $url.'&job_type='.Job::TYPE_ORDER.'&fk_commande='.((int) $object->id), '', true);
+		} elseif ($object->element == 'ticket') {
+			print dolGetButtonAction('', $langs->trans('JobCreateRework'), 'default', $url.'&job_type='.Job::TYPE_REWORK.'&fk_ticket='.((int) $object->id), '', true);
+		}
 	}
 
 
@@ -411,6 +443,11 @@ class ActionsDesignTrace extends CommonHookActions
 		$contexts = explode(':', $parameters['context']);
 		if ((in_array('propalcard', $contexts) || in_array('ordercard', $contexts)) && in_array($object->element, array('propal', 'commande'), true)) {
 			$this->resprints = $this->getDocumentLicenceRows($object, $action).$this->getDocumentConsentRows($object);
+			if ($object->element === 'propal' && isModEnabled('designtrace')) {
+				// Quoting a revision again: what it actually cost on its last job
+				dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
+				$this->resprints .= designtraceQuoteJobCostRows($this->db, $object, $user);
+			}
 			return 0;
 		}
 		if (!in_array('bomcard', $contexts) || !isModEnabled('designtrace') || empty($object->id) || $object->element != 'bom') {

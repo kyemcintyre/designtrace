@@ -242,6 +242,38 @@ class DesignTraceS3Client
 		return array('url' => $scheme.'://'.$hostheader.$uri, 'host' => $hostheader, 'uri' => $uri);
 	}
 
+	/** Longest lifetime S3 accepts for a presigned URL (7 days) */
+	const PRESIGN_MAX_SECONDS = 604800;
+
+	/**
+	 * Presigned GET URL of an object (SigV4 query-string authentication): anyone holding it can download the object
+	 * until it expires, straight from the store. Response headers (content type, disposition) are set through the
+	 * response-* parameters, which are signed too.
+	 *
+	 * @param	string					$key		Object key
+	 * @param	int						$expires	Lifetime in seconds (1 to 7 days' worth)
+	 * @param	array<string,string>	$response	response-content-type, response-content-disposition...
+	 * @param	?int					$now		Signing time (timestamp), null = now (tests)
+	 * @return	string
+	 */
+	public function presignGet($key, $expires, $response = array(), $now = null)
+	{
+		$target = $this->objectUrl($key);
+		$amzdate = gmdate('Ymd\THis\Z', $now === null ? time() : (int) $now);
+		$expires = max(1, min(self::PRESIGN_MAX_SECONDS, (int) $expires));
+		$scope = substr($amzdate, 0, 8).'/'.$this->region.'/s3/aws4_request';
+		$query = array_merge($response, array(
+			'X-Amz-Algorithm' => 'AWS4-HMAC-SHA256',
+			'X-Amz-Credential' => $this->accessKey.'/'.$scope,
+			'X-Amz-Date' => $amzdate,
+			'X-Amz-Expires' => (string) $expires,
+			'X-Amz-SignedHeaders' => 'host',
+		));
+		$auth = self::signV4('GET', $target['uri'], $query, array('host' => $target['host']), 'UNSIGNED-PAYLOAD', $this->region, 's3', $this->accessKey, $this->secretKey, $amzdate);
+		$signature = (preg_match('/Signature=([0-9a-f]{64})$/', $auth, $m) ? $m[1] : '');
+		return $target['url'].'?'.self::canonicalQuery($query).'&X-Amz-Signature='.$signature;
+	}
+
 	/**
 	 * Send a signed request
 	 *

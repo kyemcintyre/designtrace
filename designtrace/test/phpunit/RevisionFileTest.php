@@ -84,6 +84,9 @@ class RevisionFileTest extends DesignTraceTestCase
 		$f = $this->addFile($this->revision, 'Bracket.FCStd', 'v2', 0);
 		$this->assertSame(hash('sha256', 'v2'), $f->sha256);
 		$this->assertSame(1, $this->revision->countFiles());
+		$this->assertSame('v2', file_get_contents($this->revision->getFilesDir().'/'.$f->filename), 'The new content took the old one\'s place');
+		global $conf;
+		$this->assertSame(array(), glob($conf->designtrace->dir_temp.'/upload-*') ?: array(), 'The waiting copy is cleaned up');
 	}
 
 	public function testPrefixCanBeSwitchedOff()

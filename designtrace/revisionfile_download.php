@@ -91,6 +91,14 @@ if (!empty($revision->entity) && !in_array((string) $revision->entity, explode('
 // Confidential designs: only their designer, creator and users with the readconfidential right
 Design::checkObjectAccessOrDie($db, $user, $revision);
 
+// Files kept in S3 are downloaded straight from the bucket through a presigned link
+if ((string) $file->storage === DesignTraceStorage::S3) {
+	$url = DesignTraceStorage::getDownloadUrl($file, (string) $file->filename);
+	if ($url === '') {
+		httponly_accessforbidden($langs->trans('ErrorStorageS3Download', $file->filename, DesignTraceStorage::$error), 503);
+	}
+	DesignTraceClientAccess::redirectToStorage($url, array('X-Content-SHA256' => (string) $file->sha256));
+}
 $path = DesignTraceStorage::getReadablePath($file, $revision);
 if ($path === '' || !is_file(dol_osencode($path))) {
 	httponly_accessforbidden($langs->trans('ErrorStorageS3Download', $file->filename, DesignTraceStorage::$error), 404);

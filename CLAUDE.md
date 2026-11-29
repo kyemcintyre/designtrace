@@ -480,25 +480,128 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
   bodies streamed with `$otherCurlOptions` (`CURLOPT_INFILE`/`CURLOPT_FILE`): large files never sit in memory. A PUT's
   payload hash is the file's SHA-256, so the store rejects a corrupted upload; the size is read back with HEAD.
   `MAIN_SECURITY_MAXFILESIZE_DOWNLOADED`, when set, also caps reads from S3.
-- `ComponentRevision::addFile(..., $location)`: an S3 upload waits in `dir_temp` (a failed upload never overwrites the
-  file it replaces); the key needs the row id, so a replaced file is uploaded before any write and a new row is inserted
+- `ComponentRevision::addFile(..., $location)`: an S3 upload, and any upload replacing a file, waits in `dir_temp` (a
+  failed upload or save never overwrites the file it replaces; a local replacement moves into place once its record is
+  saved); the key needs the row id, so a replaced file is uploaded before any write and a new row is inserted
   first and deleted by hand if the upload fails (never rely on rollback: nested in a caller's transaction it does
   nothing, which is how the tests run; `moveFileStorage()` puts the record back by hand for the same reason). S3 files have no local
   copy and no `ecm_files` entry. `moveFileStorage()` (right `storage manage`, released revisions too: content unchanged;
   local→S3 re-checks the SHA-256 first, S3→local downloads and checks it; event `AC_DESIGNTRACE_FILE_STORAGE`).
   `deleteFile()`, `renameFile()`, `verifyFiles()` (S3: HEAD size, `missing`, `changed`, `error` when unreachable) and
   `delete()` (objects deleted after commit, failures logged) know both.
-- Reads: `DesignTraceStorage::getReadablePath()` = disk path, or for S3 a cached copy in `dir_temp/s3cache/{id}-{sha256}`
-  checked against the SHA-256 on download. `DesignTraceClientAccess::getFilePath()` uses it, so the API, the Web portal,
-  `public/download.php` and the staff API serve S3 files unchanged. Staff downloads of S3 files go through
-  `revisionfile_download.php` (core `document.php` only serves files on disk).
+- Downloads of S3 files never pass through Dolibarr (Kye's choice): `DesignTraceS3Client::presignGet()` (SigV4 query
+  string, tested against AWS's presigned example, response-content-type/-disposition/-cache-control signed in, at most
+  7 days) via `DesignTraceStorage::getDownloadUrl()` (lifetime `DESIGNTRACE_LINK_TTL`, default 300 s).
+  `DesignTraceClientAccess::getPresignedUrl()` returns the URL, null for a file on disk, false when S3 is unusable (503);
+  after the usual access checks and logging, `redirectToStorage()` answers 307 with the `X-Content-SHA256`/`X-DesignTrace-*`
+  headers and `X-DesignTrace-Storage: s3`: API `/content` (customer and staff), the Web portal, `public/download.php`
+  and `revisionfile_download.php` (staff, core `document.php` only serves files on disk). API `/link` returns the
+  presigned URL itself (`storage: s3`), logged when given. Files on disk are streamed as before.
+  `DesignTraceStorage::getReadablePath()` (cached copy in `dir_temp/s3cache/{id}-{sha256}`, SHA-checked) is left for
+  internal reads (moving storage).
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 
-## Production jobs (rights only so far)
+## Production jobs (all 7 phases built: data, pages, creation, stock, routes, shop floor, costing, machine queue, progress)
 
-Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86) are declared ahead of the Job object (spec section
-"Production jobs (MO extension)"); `storage manage` is 21021791.
+Spec section "Production jobs (MO extension)". Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86);
+`storage manage` is 21021791.
+
+- `Job` (`class/job.class.php`, `llx_designtrace_job`): `job_type` 1 order (needs a validated order, takes its customer and
+  project) / 2 internal / 3 prototype / 4 rework (needs a ticket, `billable` 0 = warranty; only rework can be warranty),
+  `stock_in` + `fk_warehouse`, `fk_source_job`. Draft `(PROVn)` → Ready (`setReady()`: every output has a step and a usable
+  revision; numbered `JOB-0001` by `mod_job_standard`, setting `DESIGNTRACE_JOB_ADDON`) → In progress (`start()`, also by
+  starting a step or recording an attempt) → Done (`setDone()`: good qty >= qty on every output; `reopen()` back) → Closed;
+  Cancelled from Draft/Ready/In progress. Only drafts are deleted. Never `origin` as a field name (core uses it).
+- Parts (`class/joblines.class.php`, changed only through `Job`): `JobOutput` (kind 1 order line of the job's order, qty from
+  the line / 2 revision + qty / 3 product or label; `qty_good` = good of the last non-skipped step, `qty_scrap` = all steps,
+  `recomputeOutput()`), dependencies `llx_designtrace_joboutput_dep` (no cycles; a step cannot start or record while an
+  output it waits on is incomplete), `JobStep` (type print/machine/post-process/paint/assemble/QC, `fk_resource`, planned
+  minutes, status to do/doing/done/skipped), `JobMaterial` (product, qty per run in the stock unit, serial, reserve),
+  `JobAttempt` (num, result success/failed/partial, % complete, good/scrap, machine minutes, failure reason code from
+  `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good). No attempt on a done or skipped step;
+  `recordAttempt()` locks the step row (`FOR UPDATE`) while it takes the next attempt number. Stock-in movement labels
+  keep the real output name (`getOutputLabel(..., false)`).
+- Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
+- Confidential designs: `Job::isRevisionHidden()` (Design::userCanSee via revision → component → design);
+  `getOutputLabel($output, $forUser)` shows "Confidential part" to users who cannot see the design (null = the current
+  user, `false` = the real label, for stored data and the customer's own progress); the card hides the revision link,
+  quote "Last job cost" rows skip them, and `addOutput()` refuses such a revision for that user. The job card refuses a
+  job of another entity.
+- Pages (1b): `job_list.php` (filters, open jobs by default), `job_card.php` (Module Builder add/edit/delete through
+  `actions_addupdatedelete.inc.php` only; workflow and parts through `designtraceDoJobActions()`), blocks in
+  `lib/designtrace_job.lib.php` (`designtracePrintJobOutputs()`: outputs with progress and dependencies, route, planned
+  materials, attempts, add forms; machines through the Resource module when enabled; revisions entered by ref). Left menu
+  Production jobs. Tests: `JobTest` (class), `JobCardTest` (blocks).
+- Created by hand (1c): "Production job" on validated/in-progress order cards and "Rework job" on ticket cards (hook
+  `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
+  prototype before; `Job::$create_from_revision` adds it as the first output, the job is deleted by hand if that fails).
+- Stock (phase 2, `class/jobstock.class.php` `DesignTraceJobStock`, table `llx_designtrace_jobconsumption`):
+  `recordAttempt()` plans first (`planAttempt()`: nothing written when it cannot post) then posts each planned material
+  of the step: used (success, partial) or plan × % complete as waste (failed); `$data['materials'][id]` overrides qty and
+  lot/serial. Goods move through core `MouvementStock::livraison()` from the job's `fk_warehouse` (required), origin
+  `job@designtrace`, label "JOB-… · step · attempt n [· waste: reason]", inventory code = job ref, cost = PMP; services
+  and installs without Stock are recorded without movement. Lot-tracked products: given lot, else oldest lots first
+  (`fetchLots()`, one movement per lot); serial products one movement per serial; `serial_required` needs the serial.
+  Reservations are live, not stored (`getReservedQty()`: reserve materials × parts still to make on open jobs), so
+  cancelling or finishing releases them; Ready warns when the warehouse cannot cover them (`checkReservations()`).
+  Done with `stock_in` receives good − `qty_stocked` per output (its product, else its component's; lot = job ref;
+  serial products and outputs without a stock product are skipped with a warning). `getSummary()`: planned (qty per run
+  × attempts) vs used / waste and their cost; shown under the outputs. CI enables Stock, Shipments, Suppliers and Lots.
+  Tests: `JobStockTest`.
+- Routes (phase 3, `class/jobroute.class.php` `DesignTraceJobRoute`, tables `llx_designtrace_jobtemplate`, `_jobtemplatestep`,
+  `_jobtemplatematerial`): templates saved from an output's route ("Save route as template") and appended to an output
+  ("Apply template"), managed on `job_template_list.php` (switch off, delete; jobs keep their steps). `copyFrom()`: an empty
+  job first takes the source's outputs (order lines matched to this order's lines by product, revisions no longer usable
+  dropped with a warning) and dependencies, then each output without steps takes the route of its match (same revision,
+  same component, same product, same label; each used once); sets `fk_source_job`. `Job::$copy_from_job` (create form
+  "Copy from job") and reorders: `findReorderSource()` follows original order → reorder quote → this order to the original
+  order's Done/Closed job. `expandAssembly()` (checkbox on Add output, button on assembly outputs): an output per Uses child
+  that is not bought (qty × link qty, the assembly waits on it, recursive), bought children with a product as reserved
+  materials of an Assemble step (added when missing), bought ones without a product as warnings. Tests: `JobRouteTest`.
+- Shop floor (phase 4, `shopfloor.php`, `lib/designtrace_shopfloor.lib.php`, `css/shopfloor.css`, `js/shopfloor.js`): a phone
+  page with its own layout (`top_htmlhead()`, no menus, messages printed inline). Queue (`designtraceShopfloorQueue()`):
+  on Ready/In progress jobs the steps being done, then the first to-do step of each output, flagged when the output waits
+  on another; machine filter. Step view: big Start/Finish/Skip (Start hidden while waiting), materials with stock, the
+  attempt form (result buttons, good prefilled with what this step still lacks, minutes from the plan, materials and lots
+  folded, photos with `capture`), attempts made. Job view lists every step. Actions are POSTs handled by
+  `designtraceDoShopfloorActions()`, which redirect back. Left menu "Shop floor", button on open job cards.
+- Attempt photos: `Job::addAttemptPhoto()` (pictures only, checked with `getimagesize()`, at most 10 per attempt) in
+  `documents/designtrace/job/<ref>/photos/a<attempt id>-<name>`, listed by `fetchAttemptPhotos()`, served by
+  `job_photo.php` (job read right, `getPhotoPath()` refuses other names); thumbnails on the shop floor and the job card.
+  Tests: `ShopfloorTest`.
+- Costing (phase 5, `class/jobcost.class.php` `DesignTraceJobCost`, `lib/designtrace_jobcost.lib.php`, table
+  `llx_designtrace_jobcharge`): cost = material used + wasted (consumption `unit_cost`, the PMP when posted) + machine
+  minutes (attempt's, else the step's plan) × the machine's hourly rate (Resource extrafield `designtrace_hourly_rate`,
+  created on activation when Resource is on; CI enables it). Per output (`getUnitCosts()`); CAD time of the designs shown
+  alongside, never added. Billable = order jobs and non-warranty rework with a customer; revenue = `total_ht` of the order
+  lines it makes (a line made by several non-cancelled jobs is shared first come: each output takes what is left of
+  the line's qty, so a remake earns nothing) + approved extra. Bill extra (`getSuggestedCharges()`, computed live): per material, used + waste above
+  qty per run × runs not failed; per machine, minutes above planned × runs not failed; minus what was already approved or
+  dismissed (rows in `jobcharge`). Approve and dismiss lock the job row (`SELECT ... FOR UPDATE`) before reading the
+  overrun, so a double submit cannot bill twice. `isRateFieldMissing()` warns on the cost block and the machine queue
+  when Resource was turned on after DesignTrace. `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
+  overrun, price editable: product sale price else PMP, machine rate per hour) adds a line to the draft invoice an earlier
+  charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
+  Block on the job card (not drafts). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
+  Done/Closed job with good parts of it). Tests: `JobCostTest`.
+- Machine queue (phase 6, `machine_queue.php`, `class/jobqueue.class.php` `DesignTraceJobQueue`,
+  `lib/designtrace_jobqueue.lib.php`, `js/machinequeue.js`, `css/machinequeue.css`, column `jobstep.queue_position`):
+  `fetchBoard()` = a column per resource (plus "No machine", key 0) of to-do/doing steps of Ready/In progress jobs; doing
+  first, then `queue_position` (unset after, oldest Ready job first). A step whose output waits on another, or that is not
+  its output's first unfinished step, is listed apart as waiting. Drag and drop posts the dropped column's order
+  (`action=reorder&ajax=1`, JSON) to `reorder()` (right `job write`): named steps get positions 10, 20..., the rest keep
+  their order after; a step dropped on another machine moves there (not once started). Arrow buttons (`move()`) for touch
+  and no-JS. The shop floor's "Up next" follows `queue_position`. Left menu "Machine queue". Tests: `JobQueueTest`.
+- Customer progress and estimator stats (phase 7, `class/jobprogress.class.php` `DesignTraceJobProgress`):
+  `fetchOrderProgress()` = the order's jobs (Ready, In progress, Done/Closed; never drafts or cancelled), each output with
+  a customer label (order line's product label, else line label/description, else component label/output label), qty,
+  qty_done, complete, current step and its steps (`done`/`current`/`upcoming`, skipped left out). Steps only: no costs,
+  attempts, failures or machines. In `DesignTraceCustomerPortal::fetchDocuments()` as `progress` on orders (an order with
+  jobs is listed even without design files), the API's documents (`progress`) and `GET customers/{socid}/orders/{orderid}/progress`,
+  and the Web portal's Design files page (`printProgress()`). `fetchEstimatorStats()` → `GET staff/estimator-stats[?from&to]`
+  (right `job read`): per material failure rate and use over plan (used + waste vs qty per run × runs not failed), per
+  machine failure rate, minutes over plan, rate, cost and cost per good hour. Documented in `API.md`. Tests: `JobProgressTest`.
 
 ## Module Builder pitfalls (24.0.2)
 

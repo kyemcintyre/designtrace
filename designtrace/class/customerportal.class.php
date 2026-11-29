@@ -35,6 +35,7 @@ dol_include_once('/designtrace/class/licensing.class.php');
 dol_include_once('/designtrace/class/portfolio.class.php');
 dol_include_once('/designtrace/class/proofapproval.class.php');
 dol_include_once('/designtrace/class/reorder.class.php');
+dol_include_once('/designtrace/class/jobprogress.class.php');
 
 /**
  * Customer view and customer actions, shared by the portals
@@ -54,7 +55,8 @@ class DesignTraceCustomerPortal
 	 * @return	array<string,array<string,mixed>>	By "element_id": element, doc_id, doc_ref, doc_status, date,
 	 *						files (rows of fetchVisibleFiles()), licences (fetchDocumentLicences() entries with a
 	 *						current or accepted version), proofs (fetchProofs() entries), designs (non-confidential
-	 *						designs of the document, for consent), reorder (orders: possible, pending_quote_id)
+	 *						designs of the document, for consent), reorder (orders: possible, pending_quote_id),
+	 *						progress (orders: DesignTraceJobProgress::fetchOrderProgress(), steps only)
 	 */
 	public static function fetchDocuments($db, $socid, $element = '', $docid = 0)
 	{
@@ -65,7 +67,7 @@ class DesignTraceCustomerPortal
 		$channels = DesignTraceClientAccess::getChannels();
 		$new = function ($el, $id, $ref) {
 			return array('element' => $el, 'doc_id' => (int) $id, 'doc_ref' => (string) $ref, 'doc_status' => 0, 'date' => null,
-				'files' => array(), 'licences' => array(), 'proofs' => array(), 'designs' => array(), 'reorder' => null);
+				'files' => array(), 'licences' => array(), 'proofs' => array(), 'designs' => array(), 'reorder' => null, 'progress' => array());
 		};
 
 		$rows = DesignTraceClientAccess::fetchVisibleFiles($db, $socid, $element, $docid);
@@ -110,6 +112,17 @@ class DesignTraceCustomerPortal
 				}
 				$docs[$key]['licences'] = $licences;
 				$docs[$key]['designs'] = $designs;
+			}
+		}
+
+		// Orders being made: their production progress (steps only), even without design files
+		if (($element === '' || $element === 'commande') && isModEnabled('order')) {
+			foreach (DesignTraceJobProgress::fetchOrdersWithJobs($db, (int) $socid, (int) $docid) as $orderid => $ref) {
+				$key = 'commande_'.$orderid;
+				if (!isset($docs[$key])) {
+					$docs[$key] = $new('commande', $orderid, $ref);
+				}
+				$docs[$key]['progress'] = DesignTraceJobProgress::fetchOrderProgress($db, $orderid);
 			}
 		}
 

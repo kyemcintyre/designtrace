@@ -646,6 +646,14 @@ if ($object->id > 0 && (empty($action) || ($action != 'edit' && $action != 'crea
 				print dolGetButtonAction('', $langs->trans('RevisionUnlock'), 'default', $_SERVER['PHP_SELF'].'?id='.$object->id.'&action=unlock&token='.newToken(), '', $permissiontounlock);
 			}
 
+			// Production job making this revision: internal once released, a prototype before
+			if ($user->hasRight('designtrace', 'job', 'write') && in_array((int) $object->status, array($object::STATUS_DRAFT, $object::STATUS_INREVIEW, $object::STATUS_RELEASED), true)) {
+				dol_include_once('/designtrace/class/job.class.php');
+				$jobtype = ((int) $object->status === $object::STATUS_RELEASED ? Job::TYPE_INTERNAL : Job::TYPE_PROTOTYPE);
+				$joburl = dol_buildpath('/designtrace/job_card.php', 1).'?action=create&job_type='.$jobtype.'&fromrevision='.((int) $object->id);
+				print dolGetButtonAction($langs->trans('JobCreateFromRevisionHelp'), $langs->trans($jobtype === Job::TYPE_PROTOTYPE ? 'JobCreatePrototype' : 'JobCreateFromRevision'), 'default', $joburl, '', true);
+			}
+
 			// New revision from this one
 			if ($permissiontoadd) {
 				print dolGetButtonAction('', $langs->trans('RevisionNewFromThis'), 'clone', $_SERVER['PHP_SELF'].'?id='.$object->id.'&action=clone&token='.newToken(), '', $permissiontoadd);

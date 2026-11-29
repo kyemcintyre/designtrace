@@ -116,9 +116,17 @@ if (!$row) {
 	dol_syslog('designtrace download refused: file '.$params['f'].' no longer visible to customer '.$params['s'], LOG_NOTICE);
 	httponly_accessforbidden('File not available', 403);
 }
-$fullpath = DesignTraceClientAccess::getFilePath($db, $row);
-if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
-	httponly_accessforbidden('File not found', 404);
+// A file kept in S3 is fetched from the bucket: this link only checks access and logs, then redirects
+$s3url = DesignTraceClientAccess::getPresignedUrl($db, $row, !empty($params['v']));
+if ($s3url === false) {
+	httponly_accessforbidden('Storage unavailable', 503);
+}
+$fullpath = '';
+if ($s3url === null) {
+	$fullpath = DesignTraceClientAccess::getFilePath($db, $row);
+	if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
+		httponly_accessforbidden('File not found', 404);
+	}
 }
 
 // View link: a 3D file opened by the My workshop viewer, which fetches it from the browser
@@ -135,4 +143,7 @@ if ($view) {
 }
 
 DesignTraceClientAccess::logDownload($db, $row, (int) $params['s'], $view ? DesignTraceClientAccess::CHANNEL_VIEWER : DesignTraceClientAccess::CHANNEL_API, (string) $params['a']);
+if ($s3url !== null) {
+	DesignTraceClientAccess::redirectToStorage($s3url, DesignTraceClientAccess::fileHeaders($row));
+}
 DesignTraceClientAccess::sendFile($fullpath, $row->filename, $view);

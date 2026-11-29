@@ -1,0 +1,233 @@
+<?php
+/* Copyright (C) 2026		Kye McIntyre
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * \file        designtrace/test/phpunit/JobCostTest.php
+ * \ingroup     designtrace
+ * \brief       Production job costing (class/jobcost.class.php, lib/designtrace_jobcost.lib.php): cost, margin, bill extra
+ */
+
+require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
+require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
+dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
+
+class JobCostTest extends DesignTraceTestCase
+{
+	/** @var ?Entrepot */
+	private $warehouse;
+
+	/**
+	 * A printer (Dolibarr resource) costing $rate an hour; 0 when the Resource module is off
+	 */
+	private function newMachine($rate)
+	{
+		if (!isModEnabled('resource')) {
+			return 0;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/resource/class/dolresource.class.php';
+		$machine = new Dolresource($this->db);
+		$machine->ref = 'ZZ-MK4-'.mt_rand(10000, 99999);
+		$machine->array_options = array('options_'.DesignTraceJobCost::RATE_FIELD => $rate);
+		$this->assertGreaterThan(0, $machine->create($this->user), (string) $machine->error);
+		return (int) $machine->id;
+	}
+
+	/**
+	 * PLA in stock at an average cost of 1.5 per gram (putInStock receives at 1.5)
+	 */
+	private function newFilament()
+	{
+		$product = new Product($this->db);
+		$product->ref = 'ZZ-PLA-'.mt_rand(10000, 99999);
+		$product->label = 'ZZ PLA';
+		$product->type = Product::TYPE_PRODUCT;
+		$this->assertOk($product->create($this->user), $product, 'Create product');
+		$this->putInStock($product, $this->warehouse, 1000);
+		$product->fetch($product->id);
+		return $product;
+	}
+
+	/**
+	 * One print step (30 min, 10 g per run) on an output of the job, then a failed run (half way, 20 min) and a good
+	 * one (40 min, $good parts): 15 g used or wasted against 10 planned, 60 min against 30
+	 */
+	private function runPrint($job, $output, $machine, $filament, $good)
+	{
+		$step = $job->addStep($this->user, $output, 'ZZ Print', JobStep::TYPE_PRINT, $machine, 30);
+		$this->assertIsObject($step, (string) $job->error);
+		$job->addMaterial($this->user, $step, $filament->id, 10);
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
+		$this->assertIsObject($job->recordAttempt($this->user, $step, JobAttempt::RESULT_FAILED, array('pct_complete' => 50, 'failure_reason' => 'adhesion', 'machine_minutes' => 20)), (string) $job->error);
+		$this->assertIsObject($job->recordAttempt($this->user, $step, JobAttempt::RESULT_SUCCESS, array('qty_good' => $good, 'machine_minutes' => 40)), (string) $job->error);
+		$job->fetch($job->id);
+		return $step;
+	}
+
+	private function newJob($type, $props = array())
+	{
+		$this->warehouse = $this->newWarehouse();
+		$job = new Job($this->db);
+		$job->job_type = $type;
+		$job->label = 'ZZ cost job';
+		$job->fk_warehouse = ($this->warehouse ? $this->warehouse->id : null);
+		foreach ($props as $k => $v) {
+			$job->$k = $v;
+		}
+		$this->assertGreaterThan(0, $job->create($this->user), (string) $job->error);
+		return $job;
+	}
+
+	public function testCostOfAnInternalJobAndLastUnitCost()
+	{
+		if (!isModEnabled('stock')) {
+			$this->markTestSkipped('Material cost needs the Stock module');
+		}
+		$machine = $this->newMachine(60);
+		$revision = $this->newRevision($this->newComponent($this->newDesign(), Component::TYPE_PART, 'ZZ bracket'), true);
+		$job = $this->newJob(Job::TYPE_INTERNAL);
+		$filament = $this->newFilament();
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $revision->id, 'qty' => 2));
+		$this->runPrint($job, $output, $machine, $filament, 2);
+
+		$cost = DesignTraceJobCost::getCost($job);
+		$this->assertEqualsWithDelta(15.0, $cost['material_used'], 0.001, '10 g at 1.5');
+		$this->assertEqualsWithDelta(7.5, $cost['material_waste'], 0.001, 'Half of a failed run: 5 g at 1.5');
+		$this->assertSame(60, $cost['machine_minutes']);
+		$this->assertEqualsWithDelta($machine ? 60.0 : 0.0, $cost['machine'], 0.001, '60 min at 60 an hour');
+		$this->assertEqualsWithDelta($cost['material_used'] + $cost['material_waste'] + $cost['machine'], $cost['total'], 0.001);
+		$this->assertNull(DesignTraceJobCost::getRevenue($job), 'Internal jobs are not billed');
+		$this->assertSame(array(), DesignTraceJobCost::getSuggestedCharges($job));
+
+		$units = DesignTraceJobCost::getUnitCosts($job);
+		$this->assertEqualsWithDelta($cost['total'] / 2, $units[(int) $output->id], 0.001);
+
+		$this->assertNull(DesignTraceJobCost::getLastUnitCost($this->db, $revision->id), 'Only finished jobs count');
+		$this->assertSame(1, $job->setDone($this->user), (string) $job->error);
+		$last = DesignTraceJobCost::getLastUnitCost($this->db, $revision->id);
+		$this->assertSame((int) $job->id, $last['job_id'] ?? null);
+		$this->assertEqualsWithDelta($cost['total'] / 2, $last['unit_cost'], 0.001);
+
+		// Shown on a quote for the same revision
+		$quote = $this->newQuote($this->newCustomer()->id);
+		$this->assertGreaterThan(0, $this->linkDoc($revision, 'propal', $quote->id), (string) $revision->error);
+		$rows = designtraceQuoteJobCostRows($this->db, $quote, $this->user);
+		$this->assertStringContainsString($job->ref, $rows);
+		$this->assertStringContainsString($revision->ref, $rows);
+		$this->assertSame('', designtraceQuoteJobCostRows($this->db, $quote, $this->newUser(array('design/read'))), 'Needs the job read right');
+	}
+
+	public function testOrderJobMarginAndBillExtra()
+	{
+		$machine = $this->newMachine(60);
+		$soc = $this->newCustomer();
+		$order = $this->newOrder($soc->id, true, false, array(array(100, 2)));
+		$job = $this->newJob(Job::TYPE_ORDER, array('fk_commande' => $order->id));
+		$filament = $this->newFilament();
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_ORDER_LINE, 'fk_commandedet' => $order->lines[0]->id));
+		$this->assertIsObject($output, (string) $job->error);
+		$this->runPrint($job, $output, $machine, $filament, 2);
+
+		$this->assertTrue(DesignTraceJobCost::isBillable($job));
+		$this->assertEqualsWithDelta(200.0, DesignTraceJobCost::getRevenue($job), 0.001, 'The order line it makes');
+
+		$suggestions = DesignTraceJobCost::getSuggestedCharges($job);
+		$materialKey = DesignTraceJobCost::chargeKey(DesignTraceJobCost::KIND_MATERIAL, (int) $filament->id);
+		$machineKey = DesignTraceJobCost::chargeKey(DesignTraceJobCost::KIND_MACHINE, $machine);
+		if (isModEnabled('stock')) {
+			$this->assertEqualsWithDelta(5.0, $suggestions[$materialKey]['qty'] ?? 0, 0.001, '15 g against 10 for the one good run');
+			$this->assertEqualsWithDelta(1.5, $suggestions[$materialKey]['unit_price'], 0.001, 'No sale price: the average cost');
+		}
+		if ($machine) {
+			$this->assertEqualsWithDelta(30.0, $suggestions[$machineKey]['qty'] ?? 0, 0.001, '60 min against 30');
+			$this->assertEqualsWithDelta(60.0, $suggestions[$machineKey]['unit_price'], 0.001);
+		}
+		if (!isModEnabled('stock') || !$machine) {
+			return;
+		}
+
+		// Someone without the billing right cannot approve
+		$reader = $this->newUser(array('job/read'));
+		$this->assertSame(-1, DesignTraceJobCost::approveCharge($reader, $job, $materialKey, 5, 2));
+		$this->assertSame(-1, DesignTraceJobCost::approveCharge($this->user, $job, $materialKey, 6, 2), 'Not more than the overrun');
+
+		// Approve the material onto a new draft invoice linked to the order, then the machine time onto the same one
+		$invoiceid = DesignTraceJobCost::approveCharge($this->user, $job, $materialKey, 5, 2, 'ZZ adhesion');
+		$this->assertGreaterThan(0, $invoiceid, DesignTraceJobCost::$error);
+		$this->assertArrayNotHasKey($materialKey, DesignTraceJobCost::getSuggestedCharges($job));
+		$again = DesignTraceJobCost::approveCharge($this->user, $job, $machineKey, 30, 60);
+		$this->assertSame($invoiceid, $again, DesignTraceJobCost::$error);
+		$invoice = new Facture($this->db);
+		$invoice->fetch($invoiceid);
+		$this->assertSame(Facture::STATUS_DRAFT, (int) $invoice->status);
+		$this->assertCount(2, $invoice->lines);
+		$this->assertEqualsWithDelta(10.0 + 30.0, (float) $invoice->total_ht, 0.001, '5 g × 2 + 0.5 h × 60');
+		$invoice->fetchObjectLinked();
+		$this->assertContains((int) $order->id, array_map('intval', $invoice->linkedObjectsIds['commande'] ?? array()));
+		$this->assertEqualsWithDelta(240.0, DesignTraceJobCost::getRevenue($job), 0.001, 'Extra billed counts as revenue');
+		$this->assertSame(array(), DesignTraceJobCost::getSuggestedCharges($job));
+
+		// A new failed run is suggested again, and can be dismissed for good
+		$step = $job->fetchSteps($output)[0];
+		$this->assertIsObject($job->recordAttempt($this->user, $step, JobAttempt::RESULT_FAILED, array('pct_complete' => 100, 'failure_reason' => 'spaghetti', 'machine_minutes' => 30)), (string) $job->error);
+		$this->assertEqualsWithDelta(10.0, DesignTraceJobCost::getSuggestedCharges($job)[$materialKey]['qty'] ?? 0, 0.001);
+		$this->assertSame(1, DesignTraceJobCost::dismissCharge($this->user, $job, $materialKey, 'ZZ our fault'), DesignTraceJobCost::$error);
+		$this->assertArrayNotHasKey($materialKey, DesignTraceJobCost::getSuggestedCharges($job));
+		$this->assertCount(3, DesignTraceJobCost::fetchCharges($job));
+
+		// The card block shows cost, margin and the decisions
+		ob_start();
+		designtracePrintJobCost($job, $this->user);
+		$html = ob_get_clean();
+		foreach (array('approvecharge', 'ZZ our fault', $invoice->ref) as $needle) {
+			$this->assertStringContainsString($needle, $html);
+		}
+	}
+
+	public function testWarrantyReworkIsCostOnly()
+	{
+		$soc = $this->newCustomer();
+		$ticket = $this->newTicket($soc->id);
+		$job = $this->newJob(Job::TYPE_REWORK, array('fk_ticket' => $ticket->id, 'fk_soc' => $soc->id, 'billable' => 0));
+		$filament = $this->newFilament();
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'ZZ remake', 'qty' => 1));
+		$this->runPrint($job, $output, $this->newMachine(60), $filament, 1);
+		$this->assertFalse(DesignTraceJobCost::isBillable($job));
+		$this->assertNull(DesignTraceJobCost::getRevenue($job));
+		$this->assertSame(array(), DesignTraceJobCost::getSuggestedCharges($job));
+		ob_start();
+		designtracePrintJobCost($job, $this->user);
+		$html = ob_get_clean();
+		$this->assertStringContainsString('Warranty', $html);
+		$this->assertStringNotContainsString('approvecharge', $html);
+	}
+
+	public function testAnOrderLineMadeTwiceIsCountedOnce()
+	{
+		$soc = $this->newCustomer();
+		$order = $this->newOrder($soc->id, true, false, array(array(100, 2)));
+		$jobs = array();
+		foreach (array('first', 'remake') as $name) {
+			list($job) = array($this->newJob(Job::TYPE_ORDER, array('fk_commande' => $order->id)));
+			$this->assertIsObject($job->addOutput($this->user, array('kind' => JobOutput::KIND_ORDER_LINE, 'fk_commandedet' => $order->lines[0]->id)), (string) $job->error);
+			$jobs[$name] = $job;
+		}
+		$this->assertEqualsWithDelta(200.0, DesignTraceJobCost::getRevenue($jobs['first']), 0.001);
+		$this->assertEqualsWithDelta(0.0, DesignTraceJobCost::getRevenue($jobs['remake']), 0.001, 'The line was already made by the first job');
+		$jobs['first']->cancel($this->user);
+		$this->assertEqualsWithDelta(200.0, DesignTraceJobCost::getRevenue($jobs['remake']), 0.001, 'A cancelled job gives its share back');
+	}
+}

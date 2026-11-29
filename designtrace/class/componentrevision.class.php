@@ -1515,9 +1515,10 @@ class ComponentRevision extends CommonObject
 			$existing->fetch((int) $obj->rowid);
 		}
 
-		// A file going to S3 waits in a temporary directory, so a failed upload never overwrites the file it replaces
+		// A file going to S3, or replacing one, waits in a temporary directory: a failed upload or save never
+		// overwrites the file it replaces
 		$movedir = $dir;
-		if ($location === DesignTraceStorage::S3) {
+		if ($location === DesignTraceStorage::S3 || $existing) {
 			global $conf;
 			$movedir = $conf->designtrace->dir_temp.'/upload-'.dol_hash(uniqid((string) mt_rand(), true), 'md5');
 			if (dol_mkdir($movedir) < 0) {
@@ -1581,6 +1582,12 @@ class ComponentRevision extends CommonObject
 		if ($result <= 0 && $key !== '' && $key !== $oldkey) {
 			DesignTraceStorage::deleteObject($key);
 		}
+		// A replacing file kept on disk takes the old one's place only once its record is saved
+		if ($result > 0 && $file->storage === DesignTraceStorage::LOCAL && $movedir !== $dir
+			&& !dol_move($fullpath, $dir.'/'.$filename, '0', 1, 0, 0)) {
+			$file->error = $langs->trans('ErrorFileNotUploaded').' ('.$filename.')';
+			$result = -1;
+		}
 		if ($result <= 0) {
 			$this->db->rollback();
 			if ($movedir !== $dir) {
@@ -1592,6 +1599,9 @@ class ComponentRevision extends CommonObject
 			return -1;
 		}
 		$this->db->commit();
+		if ($file->storage === DesignTraceStorage::LOCAL && $movedir !== $dir) {
+			dol_delete_dir_recursive($movedir);
+		}
 		if ($oldkey !== '' && $oldkey !== (string) $file->storage_key && !DesignTraceStorage::deleteObject($oldkey)) {
 			$this->warnings[] = $langs->trans('WarningStorageS3OldObjectKept', $oldkey, DesignTraceStorage::$error);
 		}

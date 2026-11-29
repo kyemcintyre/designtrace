@@ -74,6 +74,11 @@ class DesignTraceFakeS3
 		unset($this->objects[$key]);
 		return true;
 	}
+
+	public function presignGet($key, $expires, $response = array(), $now = null)
+	{
+		return 'https://fake-s3.test/'.$key.'?'.http_build_query(array_merge($response, array('X-Amz-Expires' => $expires)));
+	}
 }
 
 
@@ -265,6 +270,71 @@ class StorageTest extends DesignTraceTestCase
 
 		$auth = DesignTraceS3Client::signV4('GET', '/', array('lifecycle' => ''), array('host' => $host, 'x-amz-content-sha256' => $empty, 'x-amz-date' => $date), $empty, 'us-east-1', 's3', $ak, $sk, $date);
 		$this->assertStringEndsWith('Signature=fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543', $auth);
+	}
+
+	/**
+	 * AWS's published presigned URL example (GET test.txt, 86400 s, query-string authentication)
+	 */
+	public function testPresignedUrlMatchesAwsExample()
+	{
+		$client = new DesignTraceS3Client('https://s3.amazonaws.com', 'us-east-1', 'examplebucket', 'AKIAIOSFODNN7EXAMPLE', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', false);
+		$url = $client->presignGet('test.txt', 86400, array(), gmmktime(0, 0, 0, 5, 24, 2013));
+		$this->assertSame('https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404', $url);
+		$this->assertStringContainsString('X-Amz-Expires=604800', $client->presignGet('k', 10 * 86400), 'At most 7 days');
+	}
+
+	public function testS3DownloadsUsePresignedLinks()
+	{
+		$s3file = $this->addTo('Bracket mount.step', 'step', DesignTraceStorage::S3);
+		$local = $this->addTo('Bracket.pdf', '%PDF', DesignTraceStorage::LOCAL);
+		$this->setConst('DESIGNTRACE_LINK_TTL', '120');
+
+		$row = (object) array('rev_id' => $this->revision->id, 'file_id' => $s3file->id, 'filename' => $s3file->filename);
+		$url = DesignTraceClientAccess::getPresignedUrl($this->db, $row);
+		$this->assertIsString($url);
+		$this->assertStringStartsWith('https://fake-s3.test/'.$s3file->storage_key.'?', $url, 'Straight to the object');
+		parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+		$this->assertSame('120', (string) $query['X-Amz-Expires']);
+		$this->assertStringStartsWith('attachment; filename="'.$s3file->filename.'"', $query['response-content-disposition'], 'The browser gets the file name');
+		parse_str((string) parse_url(DesignTraceStorage::getDownloadUrl($s3file, $s3file->filename, true), PHP_URL_QUERY), $inline);
+		$this->assertStringStartsWith('inline;', $inline['response-content-disposition'] ?? '', 'View links open in place');
+
+		$this->assertNull(DesignTraceClientAccess::getPresignedUrl($this->db, (object) array('rev_id' => $this->revision->id, 'file_id' => $local->id, 'filename' => $local->filename)), 'Files on disk are still served by Dolibarr');
+		DesignTraceStorage::$client = null;	// S3 not set up any more
+		$this->assertFalse(DesignTraceClientAccess::getPresignedUrl($this->db, $row));
+		DesignTraceStorage::$client = $this->s3;
+	}
+
+	public function testApiLinkOfAnS3FileIsPresigned()
+	{
+		require_once DOL_DOCUMENT_ROOT.'/api/class/api.class.php';
+		if (!class_exists('Luracast\\Restler\\RestException', false)) {
+			eval('namespace Luracast\\Restler; class RestException extends \\Exception { public function __construct($code, $message = null) { parent::__construct((string) $message, $code); } }');
+		}
+		if (!class_exists('DolibarrApiAccess', false)) {
+			eval('class DolibarrApiAccess { public static $user; }');
+		}
+		dol_include_once('/designtrace/class/api_designtrace.class.php');
+		DolibarrApiAccess::$user = $this->user;
+
+		$customer = $this->newCustomer('ZZ S3 customer');
+		$design = $this->newDesign(array('label' => 'ZZ S3 design', 'fk_soc' => $customer->id), true);
+		$part = $this->newComponent($design, Component::TYPE_PART, 'Clip');
+		$rev = $this->newRevision($part);
+		$this->setConst('DESIGNTRACE_STORAGE_DEFAULT', DesignTraceStorage::S3);	// Uploads go to S3
+		$file = $this->addFile($rev, 'clip.pdf', '%PDF clip', RevisionFile::ROLE_PRESENTATION, RevisionFile::VISIBILITY_NOW);
+		$this->assertSame(DesignTraceStorage::S3, $file->storage);
+		$this->release($rev);
+		$quote = $this->newQuote($customer->id);
+		$this->assertGreaterThan(0, $this->linkDoc($rev, 'propal', $quote->id), (string) $rev->error);
+
+		$api = new DesignTrace();
+		$link = $api->getDownloadLink($customer->id, $file->id, 'quote', $quote->id, 'portal:zz');
+		$this->assertSame('s3', $link['storage']);
+		$this->assertStringStartsWith('https://fake-s3.test/'.$file->storage_key, $link['url']);
+		$this->assertSame($file->sha256, $link['sha256'], 'For the backend to check what it fetched');
+		$resql = $this->db->query("SELECT COUNT(*) as nb FROM ".$this->db->prefix()."designtrace_download WHERE fk_revisionfile = ".((int) $file->id)." AND actor = 'portal:zz'");
+		$this->assertSame(1, (int) $this->db->fetch_object($resql)->nb, 'Logged when the link is given, as nothing passes through Dolibarr later');
 	}
 
 	public function testObjectUrls()

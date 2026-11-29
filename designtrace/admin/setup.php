@@ -245,6 +245,7 @@ $myTmpObjects = array();
 $myTmpObjects['design'] = array('label' => 'Design', 'includerefgeneration' => 1, 'includedocgeneration' => 0, 'class' => 'Design');
 $myTmpObjects['component'] = array('label' => 'Component', 'includerefgeneration' => 1, 'includedocgeneration' => 0, 'class' => 'Component');
 $myTmpObjects['changeorder'] = array('label' => 'ChangeOrder', 'includerefgeneration' => 1, 'includedocgeneration' => 0, 'class' => 'ChangeOrder');
+$myTmpObjects['job'] = array('label' => 'Job', 'includerefgeneration' => 1, 'includedocgeneration' => 0, 'class' => 'Job');
 
 $tmpobjectkey = GETPOST('object', 'aZ09');
 if ($tmpobjectkey && !array_key_exists($tmpobjectkey, $myTmpObjects)) {
