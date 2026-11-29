@@ -2891,7 +2891,7 @@ class DesignTrace extends DolibarrApi
 	 *
 	 * @throws RestException 400 Missing label or bad ownership
 	 * @throws RestException 403 Needs the right to change designs
-	 * @throws RestException 404 Customer not found
+	 * @throws RestException 404 Customer or project not found
 	 * @throws RestException 409 Not saved, with the reason
 	 */
 	public function createStaffDesign($request_data = null)
@@ -2916,13 +2916,16 @@ class DesignTrace extends DolibarrApi
 			$design->fk_soc = $this->checkStaffCustomer((int) $request_data['socid']);
 		}
 		if (!empty($request_data['project_id'])) {
-			$design->fk_project = (int) $request_data['project_id'];
+			$design->fk_project = $this->checkStaffProject((int) $request_data['project_id']);
 		}
 		if ($design->create(DolibarrApiAccess::$user) <= 0) {
 			throw new RestException(409, $design->error ?: 'Design not saved');
 		}
 		if ($design->validate(DolibarrApiAccess::$user) <= 0) {
-			throw new RestException(409, $design->error ?: 'Design not validated');
+			// Do not leave a (PROV) draft behind: the caller would retry and pile them up
+			$reason = $design->error ?: 'Design not validated';
+			$design->delete(DolibarrApiAccess::$user);
+			throw new RestException(409, $reason);
 		}
 		$design->fetch((int) $design->id);
 		return array('id' => (int) $design->id, 'ref' => (string) $design->ref, 'label' => (string) $design->label, 'status' => (int) $design->status);
@@ -3065,11 +3068,17 @@ class DesignTrace extends DolibarrApi
 		if ($filename === '') {
 			throw new RestException(400, 'filename is required');
 		}
-		$content = base64_decode((string) $filecontent, true);
+		// Check the size from the encoded length before decoding, so a huge body is never held decoded as well
+		$filecontent = (string) $filecontent;
+		$max = RevisionFile::getMaxUploadBytes();
+		if ($max > 0 && (int) floor(strlen($filecontent) / 4) * 3 > $max + 3) {
+			throw new RestException(409, 'The file is larger than the allowed '.round($max / 1048576, 1).' MB');
+		}
+		$content = base64_decode($filecontent, true);
+		unset($filecontent);
 		if ($content === false || $content === '') {
 			throw new RestException(400, 'filecontent must be base64 encoded and not empty');
 		}
-		$max = RevisionFile::getMaxUploadBytes();
 		if ($max > 0 && strlen($content) > $max) {
 			throw new RestException(409, 'The file is larger than the allowed '.round($max / 1048576, 1).' MB');
 		}
@@ -3082,9 +3091,13 @@ class DesignTrace extends DolibarrApi
 			throw new RestException(503, 'Cannot write the temporary file');
 		}
 		unset($content);
-		$file = $revision->addFile(DolibarrApiAccess::$user, $tmp, $filename, $roles[$rolename], 0);
-		if (file_exists($tmp)) {
-			@unlink($tmp);
+		try {
+			$file = $revision->addFile(DolibarrApiAccess::$user, $tmp, $filename, $roles[$rolename], 0);
+		} finally {
+			// addFile() moves the file on success; whatever the outcome (an exception included) nothing stays in dir_temp
+			if (file_exists($tmp)) {
+				@unlink($tmp);
+			}
 		}
 		if (!is_object($file)) {
 			throw new RestException(409, $revision->error ?: 'File not added');
@@ -3150,7 +3163,8 @@ class DesignTrace extends DolibarrApi
 	 * Set what a revision uses, depicts or references, in one call. `children` is the whole list:
 	 * links not in it are removed, new ones are added, quantity and note are updated, and the
 	 * "needs update" flags are worked out once at the end. Nothing changes if any entry is
-	 * refused. Only for a revision that is not released. Needs the right to change revisions.
+	 * refused. A link to another revision of the same component replaces the old link, so its
+	 * note and acknowledgement are not kept. Only for a revision that is not released. Needs the right to change revisions.
 	 *
 	 * @param	int		$revid			Parent revision id (Draft or In review)
 	 * @param	array	$request_data	`children`: list of `child_revision_id`, `type` (`uses`, `depicts` or `references`), `qty` (uses only, default 1), `note`
@@ -3257,7 +3271,7 @@ class DesignTrace extends DolibarrApi
 
 	/**
 	 * Say a link flagged "needs update" is fine with the child's current revision (no change
-	 * needed). Needs the right to change revisions.
+	 * needed). Needs the right to acknowledge flags.
 	 *
 	 * @param	int		$linkid		Link id
 	 * @param	string	$note		Why no change is needed {@from body}
@@ -3268,13 +3282,13 @@ class DesignTrace extends DolibarrApi
 	 * @url	POST staff/links/{linkid}/acknowledge
 	 *
 	 * @throws RestException 400 Note missing
-	 * @throws RestException 403 Needs the right to change revisions
+	 * @throws RestException 403 Needs the right to acknowledge flags
 	 * @throws RestException 404 Link not found
 	 * @throws RestException 409 The link is not flagged
 	 */
 	public function acknowledgeStaffLink($linkid, $note)
 	{
-		$this->checkStaff('componentrevision', 'write');
+		$this->checkStaff('componentrevision', 'acknowledgeflag');
 		if (trim((string) $note) === '') {
 			throw new RestException(400, 'note is required');
 		}
@@ -3344,6 +3358,20 @@ class DesignTrace extends DolibarrApi
 		if (!isModEnabled('designtrace') || !empty($user->socid) || !$user->hasRight('designtrace', $object, $perm)) {
 			throw new RestException(403, 'Needs the DesignTrace right "'.$object.' '.$perm.'" (staff users only)');
 		}
+	}
+
+	/**
+	 * @param	int		$projectid	Project id
+	 * @return	int
+	 */
+	private function checkStaffProject($projectid)
+	{
+		$projectid = (int) $projectid;
+		$resql = ($projectid > 0 && isModEnabled('project')) ? $this->db->query("SELECT rowid FROM ".$this->db->prefix()."projet WHERE rowid = ".$projectid." AND entity IN (".getEntity('project').")") : false;
+		if (!$resql || !$this->db->num_rows($resql)) {
+			throw new RestException(404, 'Project not found');
+		}
+		return $projectid;
 	}
 
 	/**

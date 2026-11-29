@@ -88,6 +88,38 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		}, 'component write');
 	}
 
+	public function testAcknowledgeNeedsItsOwnRight()
+	{
+		// Writing revisions is not enough to clear a flag: the cards ask for the acknowledge right
+		$writer = $this->newUser(array('design/read', 'component/read', 'componentrevision/read', 'componentrevision/write'));
+		DolibarrApiAccess::$user = $writer;
+		$this->expectCode(403, function () {
+			$this->api->acknowledgeStaffLink(1, 'x');
+		}, 'componentrevision acknowledgeflag');
+	}
+
+	public function testCreateDesignChecksCustomerAndProject()
+	{
+		$this->expectCode(404, function () {
+			$this->api->createStaffDesign(array('label' => 'ZZ', 'project_id' => 999999999));
+		}, 'Project');
+		$this->expectCode(404, function () {
+			$this->api->createStaffDesign(array('label' => 'ZZ', 'socid' => 999999999));
+		}, 'Customer');
+	}
+
+	public function testOversizedUploadIsRefusedBeforeDecoding()
+	{
+		$this->setConst('DESIGNTRACE_MAX_UPLOAD_MB', '1');
+		$design = $this->newDesign(array(), true);
+		$part = $this->newComponent($design, Component::TYPE_PART, 'ZZ big');
+		$rev = $this->newRevision($part);
+		$big = base64_encode(str_repeat('a', 3 * 1048576));
+		$this->expectCode(409, function () use ($rev, $big) {
+			$this->api->uploadStaffRevisionFile($rev->id, 'big.step', $big);
+		}, 'larger than');
+	}
+
 	public function testCreateDesignComponentAndRevision()
 	{
 		$this->expectCode(400, function () {
