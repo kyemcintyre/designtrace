@@ -828,3 +828,42 @@ CreditOutcomeWaive = Waive (reason required)
 CreditOutcomeFree = Free (no charge)
 CreditChargeRound = Charge a credit for this round
 GrantNoExpiry = Never expires
+
+# File storage (local disk or S3, per revision file)
+FileStorageSetup = File storage
+StorageLocal = Local
+StorageS3 = S3
+StorageLocation = Storage
+StorageLocationHelp = Where the file is kept: on this server's disk (Local) or in the S3 bucket of the module setup. Moving a file keeps its content and SHA-256; it needs the "Manage file storage" right.
+StorageKey = S3 object key
+DESIGNTRACE_STORAGE_DEFAULT = Storage for new revision files
+DESIGNTRACE_STORAGE_DEFAULTTooltip = Where uploaded files go when the user does not choose (users with the "Manage file storage" right can choose on upload). S3 is used only once the bucket below is set up.
+DESIGNTRACE_S3_ENDPOINT = S3 endpoint
+DESIGNTRACE_S3_ENDPOINTTooltip = Scheme and host of the S3 API, with a port if needed and no bucket: https://s3.ap-southeast-2.amazonaws.com (AWS), https://ACCOUNT.r2.cloudflarestorage.com (Cloudflare R2), https://minio.lan:9000 (MinIO)...
+DESIGNTRACE_S3_REGION = S3 region
+DESIGNTRACE_S3_REGIONTooltip = Region the requests are signed for. Empty = us-east-1 (what MinIO and most compatible stores expect); auto for Cloudflare R2.
+DESIGNTRACE_S3_BUCKET = S3 bucket
+DESIGNTRACE_S3_PREFIX = Key prefix
+DESIGNTRACE_S3_PREFIXTooltip = Optional folder in the bucket for this Dolibarr's files. Files already in S3 keep the key they were stored with.
+DESIGNTRACE_S3_ACCESS_KEY = S3 access key id
+DESIGNTRACE_S3_SECRET_KEY = S3 secret access key
+DESIGNTRACE_S3_VIRTUAL_HOST = Virtual-hosted URLs
+DESIGNTRACE_S3_VIRTUAL_HOSTTooltip = On: bucket.endpoint/key (AWS default). Off: endpoint/bucket/key (path style, needed by MinIO and most self-hosted stores).
+DESIGNTRACE_S3_LOCAL_NETWORK = Endpoint on the local network
+DESIGNTRACE_S3_LOCAL_NETWORKTooltip = Allow an endpoint with a private IP address (a MinIO or Garage server in your network). Dolibarr refuses private addresses otherwise.
+DESIGNTRACE_S3_CACHE_HOURS = S3 cache (hours)
+DESIGNTRACE_S3_CACHE_HOURSTooltip = Files read from S3 are kept in Dolibarr's temporary folder for this long after their last use, so repeated downloads do not go back to the bucket (default %s, 0 = not kept).
+StorageS3Test = Test S3 connection
+StorageS3TestOk = S3 works: a test object was written to, read back from and deleted in bucket %s.
+StorageS3TestFailed = S3 test failed: %s
+StorageFileCounts = Revision files: %s local, %s in S3.
+ErrorStorageS3NotSetUp = S3 storage is not set up (endpoint, bucket and keys in the module setup).
+ErrorStorageS3Upload = Could not store %s in S3: %s
+ErrorStorageS3Delete = Could not delete %s from S3: %s
+ErrorStorageS3Download = Could not read %s from S3: %s
+ErrorStorageHashMismatch = %s on disk does not match its recorded SHA-256: check it (Verify files) before moving it.
+WarningStorageS3OldObjectKept = The previous S3 object %s could not be deleted (%s); delete it in the bucket if it is no longer needed.
+RevisionFileStorageMoved = %s moved to %s.
+RevisionFileStatusStorageError = Storage unreachable
+EventRevisionFileStorageMoved = File %s moved from %s to %s
+EventRevisionFileStorageMovedNote = File %s of %s moved from %s to %s storage. SHA-256 %s (unchanged).

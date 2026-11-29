@@ -176,7 +176,7 @@ class modDesignTrace extends DolibarrModules
 		// Prerequisites
 		$this->phpmin = array(8, 1); // Minimum version of PHP required by module
 		// $this->phpmax = array(8, 0); // Maximum version of PHP required by module
-		$this->need_dolibarr_version = array(24, 0); // Minimum version of Dolibarr required by module
+		$this->need_dolibarr_version = array(24, 0, 2); // Minimum version of Dolibarr required by module
 		// $this->max_dolibarr_version = array(19, -3); // Maximum version of Dolibarr required by module
 		$this->need_javascript_ajax = 0;
 
@@ -469,6 +469,45 @@ class modDesignTrace extends DolibarrModules
 		$this->rights[$r][1] = 'Adjust the revision credit balance of DesignTrace (add or remove credits by hand)';
 		$this->rights[$r][4] = 'credit';
 		$this->rights[$r][5] = 'adjust';
+		$r++;
+
+		// Production jobs (spec: Production jobs). Declared ahead of the Job object so groups can be set up first.
+		$this->rights[$r][0] = $this->numero . sprintf('%02d', (8 * 10) + 0 + 1);
+		$this->rights[$r][1] = 'Read production jobs of DesignTrace';
+		$this->rights[$r][4] = 'job';
+		$this->rights[$r][5] = 'read';
+		$r++;
+		$this->rights[$r][0] = $this->numero . sprintf('%02d', (8 * 10) + 1 + 1);
+		$this->rights[$r][1] = 'Create/Update production jobs of DesignTrace (outputs, steps, materials)';
+		$this->rights[$r][4] = 'job';
+		$this->rights[$r][5] = 'write';
+		$r++;
+		$this->rights[$r][0] = $this->numero . sprintf('%02d', (8 * 10) + 2 + 1);
+		$this->rights[$r][1] = 'Delete draft production jobs of DesignTrace';
+		$this->rights[$r][4] = 'job';
+		$this->rights[$r][5] = 'delete';
+		$r++;
+		$this->rights[$r][0] = $this->numero . sprintf('%02d', (8 * 10) + 3 + 1);
+		$this->rights[$r][1] = 'Record attempts and material consumption on production jobs (moves stock)';
+		$this->rights[$r][4] = 'job';
+		$this->rights[$r][5] = 'attempt';
+		$r++;
+		$this->rights[$r][0] = $this->numero . sprintf('%02d', (8 * 10) + 4 + 1);
+		$this->rights[$r][1] = 'Cancel production jobs of DesignTrace';
+		$this->rights[$r][4] = 'job';
+		$this->rights[$r][5] = 'cancel';
+		$r++;
+		$this->rights[$r][0] = $this->numero . sprintf('%02d', (8 * 10) + 5 + 1);
+		$this->rights[$r][1] = 'Approve suggested overrun lines of production jobs onto invoices';
+		$this->rights[$r][4] = 'job';
+		$this->rights[$r][5] = 'billinvoice';
+		$r++;
+
+		// File storage: set up external (S3) storage and move revision files between local and S3
+		$this->rights[$r][0] = $this->numero . sprintf('%02d', (9 * 10) + 0 + 1);
+		$this->rights[$r][1] = 'Manage file storage of DesignTrace (S3 settings, move files between local and S3)';
+		$this->rights[$r][4] = 'storage';
+		$this->rights[$r][5] = 'manage';
 		$r++;
 
 

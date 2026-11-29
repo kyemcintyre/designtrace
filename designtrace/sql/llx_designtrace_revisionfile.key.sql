@@ -17,3 +17,8 @@ ALTER TABLE llx_designtrace_revisionfile ADD UNIQUE INDEX uk_designtrace_revisio
 ALTER TABLE llx_designtrace_revisionfile ADD INDEX idx_designtrace_revisionfile_role (role);
 ALTER TABLE llx_designtrace_revisionfile ADD INDEX idx_designtrace_revisionfile_sha256 (sha256);
 ALTER TABLE llx_designtrace_revisionfile ADD CONSTRAINT llx_designtrace_revisionfile_fk_revision FOREIGN KEY (fk_revision) REFERENCES llx_designtrace_componentrevision(rowid);
+
+-- File storage (local or S3), for databases created before it
+ALTER TABLE llx_designtrace_revisionfile ADD COLUMN storage varchar(16) DEFAULT 'local' NOT NULL;
+ALTER TABLE llx_designtrace_revisionfile ADD COLUMN storage_key varchar(255);
+ALTER TABLE llx_designtrace_revisionfile ADD INDEX idx_designtrace_revisionfile_storage (storage);

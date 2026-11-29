@@ -21,6 +21,8 @@ or automation: revisions and files are managed by hand.
   revisions are read-only.
 - **Files** for each revision with a role (source, presentation, production), a SHA-256 hash and
   integrity checks. They are locked on release, and deleting one needs a logged reason.
+- **Storage per file**: keep each revision file on the server's disk or in an S3 bucket (AWS S3,
+  Cloudflare R2, MinIO, Backblaze B2...), and move files between the two at any time.
 - **Links** between revisions (Uses, Depicts, References), pinned to an exact revision, even across
   designs, with **Needs update** flags that propagate upwards.
 - **Change orders** (`ECO-0001`): approval, affected components, raised from a ticket. Can be
@@ -36,7 +38,7 @@ or automation: revisions and files are managed by hand.
 
 ## Requirements
 
-- Dolibarr 24.0 or later
+- Dolibarr 24.0.2 or later
 - PHP 8.1 or later
 - MariaDB 10.3+ / MySQL 5.7.7+
 

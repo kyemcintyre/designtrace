@@ -33,7 +33,7 @@ each step before the next, and wants **whole files** shown when a file changes, 
   - Dev-only credentials. `DOLI_INSTANCE_UNIQUE_ID` can be overridden in `.devcontainer/.env`.
   - Reset to a clean install: `docker compose down -v` in `.devcontainer/` on the host.
   - Debug: "Listen for Xdebug" in VS Code, then `?XDEBUG_TRIGGER=1` on the page URL.
-- Minimum supported Dolibarr is **24.0** (production runs 24.0.2 on PHP 8.1, so keep code
+- Minimum supported Dolibarr is **24.0.2** (production runs 24.0.2 on PHP 8.1, so keep code
   PHP 8.1-compatible).
 - **Never commit** CAD files, database dumps or real customer data; `.gitignore` blocks
   `*.FCStd`, `*.step`, `*.sql`, `*.tgz` etc. (test fixtures only under `tests/fixtures/`).
@@ -462,6 +462,43 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
   months from activation, date editable. Manual adjustments need a public reason; notes are public or internal (staff only).
 - Rights `credit read/write/adjust`; settings `DESIGNTRACE_CREDITS_DEFAULT_*` and `DESIGNTRACE_CREDIT_RATE_PRODUCT_1/2`
   (Dolibarr services whose price is shown). No migration: existing designs get adjustments by hand.
+
+## File storage: local or S3, per revision file
+
+`class/storage.class.php` (`DesignTraceStorage`) and `class/s3client.class.php` (`DesignTraceS3Client`). Revision files only
+(design/component/ECO Documents tabs, licence PDFs and ECO reference files stay on disk, served by core).
+
+- `revisionfile.storage` `local` (default, the revision's documents directory as before) / `s3`, `storage_key` = object
+  key `{prefix}{entity}/revisionfile/{file id}/{sha256}`, independent of the file name and revision ref (rename and rev
+  change never touch the bucket; a replaced file gets a new key and its old object is deleted).
+- Setup "File storage": `DESIGNTRACE_STORAGE_DEFAULT` (where uploads go), `DESIGNTRACE_S3_ENDPOINT` / `_REGION` (empty =
+  us-east-1) / `_BUCKET` / `_PREFIX` / `_ACCESS_KEY` / `_SECRET_KEY` (both encrypted by core: names end in `_KEY`),
+  `_VIRTUAL_HOST` (off = path style, for MinIO), `_LOCAL_NETWORK` (allows a private IP, `getURLContent()` `$localurl=2`),
+  `_S3_CACHE_HOURS` (default 24). "Test S3 connection" writes, heads and deletes a test object. Works with AWS, R2,
+  MinIO, B2, Wasabi.
+- Client: SigV4 (tested against AWS's published examples), sent with core `getURLContent()` (AGENTS.md: no raw curl),
+  bodies streamed with `$otherCurlOptions` (`CURLOPT_INFILE`/`CURLOPT_FILE`): large files never sit in memory. A PUT's
+  payload hash is the file's SHA-256, so the store rejects a corrupted upload; the size is read back with HEAD.
+  `MAIN_SECURITY_MAXFILESIZE_DOWNLOADED`, when set, also caps reads from S3.
+- `ComponentRevision::addFile(..., $location)`: an S3 upload waits in `dir_temp` (a failed upload never overwrites the
+  file it replaces); the key needs the row id, so a replaced file is uploaded before any write and a new row is inserted
+  first and deleted by hand if the upload fails (never rely on rollback: nested in a caller's transaction it does
+  nothing, which is how the tests run; `moveFileStorage()` puts the record back by hand for the same reason). S3 files have no local
+  copy and no `ecm_files` entry. `moveFileStorage()` (right `storage manage`, released revisions too: content unchanged;
+  local→S3 re-checks the SHA-256 first, S3→local downloads and checks it; event `AC_DESIGNTRACE_FILE_STORAGE`).
+  `deleteFile()`, `renameFile()`, `verifyFiles()` (S3: HEAD size, `missing`, `changed`, `error` when unreachable) and
+  `delete()` (objects deleted after commit, failures logged) know both.
+- Reads: `DesignTraceStorage::getReadablePath()` = disk path, or for S3 a cached copy in `dir_temp/s3cache/{id}-{sha256}`
+  checked against the SHA-256 on download. `DesignTraceClientAccess::getFilePath()` uses it, so the API, the Web portal,
+  `public/download.php` and the staff API serve S3 files unchanged. Staff downloads of S3 files go through
+  `revisionfile_download.php` (core `document.php` only serves files on disk).
+- Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
+  the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
+
+## Production jobs (rights only so far)
+
+Rights `job read/write/delete/attempt/cancel/billinvoice` (21021781-86) are declared ahead of the Job object (spec section
+"Production jobs (MO extension)"); `storage manage` is 21021791.
 
 ## Module Builder pitfalls (24.0.2)
 
