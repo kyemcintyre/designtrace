@@ -35,11 +35,7 @@ class JobStockTest extends DesignTraceTestCase
 		if (!isModEnabled('stock')) {
 			$this->markTestSkipped('The Stock module is off');
 		}
-		$this->warehouse = new Entrepot($this->db);
-		$this->warehouse->ref = 'ZZ-WS-'.mt_rand(10000, 99999);
-		$this->warehouse->label = 'ZZ workshop';
-		$this->warehouse->statut = 1;
-		$this->assertGreaterThan(0, $this->warehouse->create($this->user), (string) $this->warehouse->error);
+		$this->warehouse = $this->newWarehouse();
 	}
 
 	private function newProduct($label, $type = Product::TYPE_PRODUCT, $batch = 0, $stock = 0.0, $lots = array())

@@ -330,6 +330,25 @@ abstract class DesignTraceTestCase extends TestCase
 		return $order;
 	}
 
+	/**
+	 * A warehouse (production jobs move material through one when the Stock module is on)
+	 *
+	 * @return	?Entrepot	null when the Stock module is off
+	 */
+	protected function newWarehouse()
+	{
+		if (!isModEnabled('stock')) {
+			return null;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/product/stock/class/entrepot.class.php';
+		$warehouse = new Entrepot($this->db);
+		$warehouse->ref = 'ZZ-WS-'.mt_rand(10000, 99999);
+		$warehouse->label = 'ZZ workshop';
+		$warehouse->statut = 1;
+		$this->assertGreaterThan(0, $warehouse->create($this->user), (string) $warehouse->error);
+		return $warehouse;
+	}
+
 	protected function newTicket($socid, $subject = 'ZZ test ticket')
 	{
 		$ticket = new Ticket($this->db);

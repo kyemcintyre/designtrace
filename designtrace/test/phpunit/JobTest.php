@@ -124,7 +124,8 @@ class JobTest extends DesignTraceTestCase
 
 	public function testAttemptsDriveGoodAndScrapAndTheWorkflow()
 	{
-		$job = $this->newJob(array('job_type' => Job::TYPE_INTERNAL));
+		$warehouse = $this->newWarehouse();	// The filament moves through it when the Stock module is on
+		$job = $this->newJob(array('job_type' => Job::TYPE_INTERNAL, 'fk_warehouse' => $warehouse ? $warehouse->id : null));
 		$out = $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'Plate', 'qty' => 2));
 		$print = $job->addStep($this->user, $out, 'Print', JobStep::TYPE_PRINT);
 		$sand = $job->addStep($this->user, $out, 'Sand', JobStep::TYPE_POSTPROCESS);

@@ -41,6 +41,8 @@ class JobCardTest extends DesignTraceTestCase
 		$job = new Job($this->db);
 		$job->job_type = Job::TYPE_INTERNAL;
 		$job->label = 'ZZ card job';
+		$warehouse = $this->newWarehouse();
+		$job->fk_warehouse = ($warehouse ? $warehouse->id : null);
 		$this->assertGreaterThan(0, $job->create($this->user), (string) $job->error);
 		$pcb = $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'ZZ PCB', 'qty' => 1));
 		$asm = $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'ZZ Housing', 'qty' => 2));
