@@ -54,6 +54,7 @@ class JobCardTest extends DesignTraceTestCase
 		$product->label = 'ZZ PLA black';
 		$product->type = Product::TYPE_PRODUCT;
 		$this->assertOk($product->create($this->user), $product, 'Create product');
+		$this->putInStock($product, $warehouse, 1000);
 		$job->addMaterial($this->user, $print, $product->id, 42, 0, 1);
 		return array($job, $pcb, $asm, $print);
 	}
@@ -83,7 +84,7 @@ class JobCardTest extends DesignTraceTestCase
 
 		$mill = $job->fetchSteps($pcb)[0];
 		$job->recordAttempt($this->user, $mill, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1, 'machine_minutes' => 31));
-		$job->recordAttempt($this->user, $print, JobAttempt::RESULT_FAILED, array('pct_complete' => 40, 'failure_reason' => 'spaghetti', 'qty_scrap' => 2, 'note' => 'ZZ came off the bed'));
+		$this->assertIsObject($job->recordAttempt($this->user, $print, JobAttempt::RESULT_FAILED, array('pct_complete' => 40, 'failure_reason' => 'spaghetti', 'qty_scrap' => 2, 'note' => 'ZZ came off the bed')), (string) $job->error);
 		$job->fetch($job->id);
 		$html = $this->render($job);
 		$this->assertStringContainsString('ZZ came off the bed', $html);

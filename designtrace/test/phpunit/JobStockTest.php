@@ -60,8 +60,7 @@ class JobStockTest extends DesignTraceTestCase
 
 	private function receive($product, $qty, $lot = '')
 	{
-		$movement = new MouvementStock($this->db);
-		$this->assertGreaterThan(0, $movement->reception($this->user, $product->id, $this->warehouse->id, $qty, 1.5, 'ZZ seed', '', '', $lot), implode(', ', (array) $movement->errors));
+		$this->putInStock($product, $this->warehouse, $qty, $lot);
 	}
 
 	private function stockOf($product, $lot = null)

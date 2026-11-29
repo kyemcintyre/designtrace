@@ -130,6 +130,7 @@ class JobTest extends DesignTraceTestCase
 		$print = $job->addStep($this->user, $out, 'Print', JobStep::TYPE_PRINT);
 		$sand = $job->addStep($this->user, $out, 'Sand', JobStep::TYPE_POSTPROCESS);
 		$filament = $this->newProduct('PLA');
+		$this->putInStock($filament, $warehouse, 1000);
 		$this->assertIsObject($job->addMaterial($this->user, $print, $filament->id, 42.5), (string) $job->error);
 		$this->assertSame(-1, $job->recordAttempt($this->user, $print, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), 'Draft: nothing recorded');
 		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);

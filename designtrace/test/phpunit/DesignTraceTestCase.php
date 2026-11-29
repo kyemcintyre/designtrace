@@ -349,6 +349,21 @@ abstract class DesignTraceTestCase extends TestCase
 		return $warehouse;
 	}
 
+	/**
+	 * Put a product in stock (Dolibarr refuses negative stock by default)
+	 *
+	 * @return	void
+	 */
+	protected function putInStock($product, $warehouse, $qty, $lot = '')
+	{
+		if (!$warehouse) {
+			return;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/product/stock/class/mouvementstock.class.php';
+		$movement = new MouvementStock($this->db);
+		$this->assertGreaterThan(0, $movement->reception($this->user, $product->id, $warehouse->id, $qty, 1.5, 'ZZ seed', '', '', $lot), implode(', ', (array) $movement->errors));
+	}
+
 	protected function newTicket($socid, $subject = 'ZZ test ticket')
 	{
 		$ticket = new Ticket($this->db);
