@@ -2890,7 +2890,7 @@ class DesignTrace extends DolibarrApi
 	 * @url	POST staff/designs
 	 *
 	 * @throws RestException 400 Missing label or bad ownership
-	 * @throws RestException 403 Needs the right to change designs
+	 * @throws RestException 403 Needs the right to change designs (and to read projects when `project_id` is given)
 	 * @throws RestException 404 Customer or project not found
 	 * @throws RestException 409 Not saved, with the reason
 	 */
@@ -2948,12 +2948,16 @@ class DesignTrace extends DolibarrApi
 	 * @throws RestException 400 Bad type or drawing type
 	 * @throws RestException 403 Needs the right to change components
 	 * @throws RestException 404 Design not found
-	 * @throws RestException 409 Not saved, with the reason
+	 * @throws RestException 409 The design is archived, or not saved (with the reason)
 	 */
 	public function createStaffComponent($designid, $request_data = null)
 	{
 		$this->checkStaff('component', 'write');
 		$design = $this->getStaffDesign((int) $designid);
+		if ((int) $design->status === Design::STATUS_CANCELED) {
+			// The create form only offers designs that are not archived: the API follows
+			throw new RestException(409, 'The design is archived; reactivate it before adding components');
+		}
 		$request_data = is_array($request_data) ? $request_data : array();
 		$types = array('part' => Component::TYPE_PART, 'assembly' => Component::TYPE_ASSEMBLY, 'drawing' => Component::TYPE_DRAWING);
 		$type = strtolower(trim((string) ($request_data['type'] ?? '')));
@@ -3367,6 +3371,9 @@ class DesignTrace extends DolibarrApi
 	private function checkStaffProject($projectid)
 	{
 		$projectid = (int) $projectid;
+		if (!DolibarrApiAccess::$user->hasRight('projet', 'lire')) {
+			throw new RestException(403, 'Needs the right to read projects');
+		}
 		$resql = ($projectid > 0 && isModEnabled('project')) ? $this->db->query("SELECT rowid FROM ".$this->db->prefix()."projet WHERE rowid = ".$projectid." AND entity IN (".getEntity('project').")") : false;
 		if (!$resql || !$this->db->num_rows($resql)) {
 			throw new RestException(404, 'Project not found');

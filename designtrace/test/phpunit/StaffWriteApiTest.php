@@ -88,6 +88,45 @@ class StaffWriteApiTest extends DesignTraceTestCase
 		}, 'component write');
 	}
 
+	public function testNoComponentsInAnArchivedDesign()
+	{
+		$design = $this->api->createStaffDesign(array('label' => 'ZZ archived'));
+		$obj = new Design($this->db);
+		$obj->fetch($design['id']);
+		$this->assertGreaterThan(0, $obj->cancel($this->user));
+		$this->expectCode(409, function () use ($design) {
+			$this->api->createStaffComponent($design['id'], array('type' => 'part'));
+		}, 'archived');
+	}
+
+	public function testProjectNeedsTheProjectRight()
+	{
+		$user = $this->newUser(array('design/read', 'design/write'));
+		DolibarrApiAccess::$user = $user;
+		$this->expectCode(403, function () {
+			$this->api->createStaffDesign(array('label' => 'ZZ', 'project_id' => 1));
+		}, 'projects');
+	}
+
+	public function testChildrenAndFileDeleteRefusedOnLockedRevisions()
+	{
+		$design = $this->newDesign(array(), true);
+		$asm = $this->newComponent($design, Component::TYPE_ASSEMBLY, 'ZZ asm');
+		$part = $this->newComponent($design, Component::TYPE_PART, 'ZZ part');
+		$partRev = $this->newRevision($part, true);
+		$asmRev = $this->newRevision($asm);
+		$file = $this->api->uploadStaffRevisionFile($asmRev->id, 'asm.FCStd', base64_encode('data'));
+		$this->release($asmRev);
+
+		$this->expectCode(409, function () use ($asmRev, $partRev) {
+			$this->api->syncStaffRevisionChildren($asmRev->id, array('children' => array(array('child_revision_id' => $partRev->id, 'type' => 'uses'))));
+		}, '');
+		$this->expectCode(409, function () use ($file) {
+			$this->api->deleteStaffRevisionFile($file['file_id']);
+		}, '');
+		$this->assertSame(1, $this->countRows("SELECT COUNT(*) FROM ".MAIN_DB_PREFIX."designtrace_revisionfile WHERE fk_revision = ".((int) $asmRev->id)));
+	}
+
 	public function testAcknowledgeNeedsItsOwnRight()
 	{
 		// Writing revisions is not enough to clear a flag: the cards ask for the acknowledge right
