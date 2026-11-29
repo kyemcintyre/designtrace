@@ -28,7 +28,7 @@ if (!defined('DOL_DOCUMENT_ROOT') || empty($GLOBALS['db'])) {
 
 foreach (array('design', 'component', 'componentrevision', 'revisionfile', 'componentlink', 'doclinks', 'clientaccess',
 	'changeorder', 'licence', 'licenceversion', 'licensing', 'portfolio', 'proofapproval', 'reorder', 'cadtime',
-	'customerportal', 'actions_designtrace', 's3client', 'storage') as $class) {
+	'customerportal', 'actions_designtrace', 's3client', 'storage', 'job') as $class) {
 	dol_include_once('/designtrace/class/'.$class.'.class.php');
 }
 dol_include_once('/designtrace/lib/designtrace.lib.php');

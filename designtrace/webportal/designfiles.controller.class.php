@@ -106,11 +106,17 @@ class DesignFilesController extends Controller
 			if (!$row) {
 				$context->setEventMessage($langs->trans('WebPortalDesignFileNotAvailable'), 'errors');
 			} else {
-				$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
-				if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
+				$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row);
+				$fullpath = ($s3url === null ? DesignTraceClientAccess::getFilePath($this->db, $row) : '');
+				if ($s3url === false) {
+					$context->setEventMessage($langs->trans('ErrorStorageUnavailable'), 'errors');
+				} elseif ($s3url === null && ($fullpath === '' || !is_file(dol_osencode($fullpath)))) {
 					$context->setEventMessage($langs->trans('ErrorFileNotFound', $row->filename), 'errors');
 				} else {
 					DesignTraceClientAccess::logDownload($this->db, $row, $socid, DesignTraceClientAccess::CHANNEL_WEBPORTAL, $this->getActor());
+					if ($s3url !== null) {
+						DesignTraceClientAccess::redirectToStorage($s3url);	// Straight from the bucket
+					}
 					DesignTraceClientAccess::sendFile($fullpath, $row->filename);
 				}
 			}
@@ -238,6 +244,9 @@ class DesignFilesController extends Controller
 			$label = isset($channels[$doc['element']]) ? $langs->trans($channels[$doc['element']]['label']) : $doc['element'];
 			print '<article>';
 			print '<header><strong>'.dol_escape_htmltag($label.' '.$doc['doc_ref']).'</strong></header>';
+			if (!empty($doc['progress'])) {
+				$this->printProgress($doc['progress']);
+			}
 			if (!empty($doc['licences'])) {
 				$this->printLicences($context, $doc, $doc['licences']);
 			}
@@ -446,5 +455,39 @@ class DesignFilesController extends Controller
 		print '<input type="hidden" name="reorder_docid" value="'.((int) $doc['doc_id']).'">';
 		print '<button type="submit" class="secondary">'.$langs->trans('WebPortalReorder').'</button> <small>'.$langs->trans('WebPortalReorderHelp').'</small>';
 		print '</form>';
+	}
+
+	/**
+	 * Production progress of an order: each item with its steps, the current one highlighted (steps only)
+	 *
+	 * @param	array<int,array<string,mixed>>	$jobs	DesignTraceJobProgress::fetchOrderProgress()
+	 * @return	void
+	 */
+	private function printProgress($jobs)
+	{
+		global $langs;
+
+		print '<p><strong>'.$langs->trans('WebPortalProgress').'</strong></p>';
+		foreach ($jobs as $job) {
+			foreach ($job['items'] as $item) {
+				print '<p>'.dol_escape_htmltag($item['label']).' <small>';
+				print ($item['complete'] ? $langs->trans('WebPortalProgressComplete') : $langs->trans('WebPortalProgressDone', price2num($item['qty_done']), price2num($item['qty'])));
+				print '</small></p>';
+				if ($item['steps']) {
+					print '<ol class="designtrace-progress">';
+					foreach ($item['steps'] as $step) {
+						$text = dol_escape_htmltag($step['label']);
+						if ($step['state'] === 'done') {
+							print '<li><del>'.$text.'</del> &#10003;</li>';
+						} elseif ($step['state'] === 'current') {
+							print '<li><mark><strong>'.$text.'</strong></mark> <small>'.$langs->trans('WebPortalProgressNow').'</small></li>';
+						} else {
+							print '<li><small>'.$text.'</small></li>';
+						}
+					}
+					print '</ol>';
+				}
+			}
+		}
 	}
 }

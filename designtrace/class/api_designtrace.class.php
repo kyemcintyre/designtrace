@@ -49,6 +49,7 @@ dol_include_once('/designtrace/class/changerequests.class.php');
 dol_include_once('/designtrace/class/staffapi.class.php');
 dol_include_once('/designtrace/class/doclinks.class.php');
 dol_include_once('/designtrace/class/credits.class.php');
+dol_include_once('/designtrace/class/jobprogress.class.php');
 
 /**
  * API class for DesignTrace customer files (named DesignTrace so the endpoints are /designtrace/...)
@@ -276,7 +277,20 @@ class DesignTrace extends DolibarrApi
 		if ($purpose == 'view' && !DesignTraceClientAccess::is3dFormat((string) $row->format)) {
 			throw new RestException(400, 'Only 3D files (viewer_3d) can be opened in the viewer');
 		}
-		$link = DesignTraceClientAccess::buildSignedUrl($row, $socid, $actor, $purpose == 'view');
+		// Files kept in S3: a presigned link to the bucket (logged now, as nothing passes through Dolibarr later)
+		$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row, $purpose == 'view');
+		if ($s3url === false) {
+			throw new RestException(503, 'Storage unavailable');
+		}
+		if ($s3url !== null) {
+			if (DesignTraceClientAccess::logDownload($this->db, $row, $socid, ($purpose == 'view' ? DesignTraceClientAccess::CHANNEL_VIEWER : DesignTraceClientAccess::CHANNEL_API), $actor) < 0) {
+				throw new RestException(503, 'Error logging the download');
+			}
+			$ttl = (getDolGlobalInt('DESIGNTRACE_LINK_TTL') > 0 ? getDolGlobalInt('DESIGNTRACE_LINK_TTL') : 300);
+			$link = array('url' => $s3url, 'expires' => dol_now() + min($ttl, DesignTraceS3Client::PRESIGN_MAX_SECONDS));
+		} else {
+			$link = DesignTraceClientAccess::buildSignedUrl($row, $socid, $actor, $purpose == 'view');
+		}
 
 		return array(
 			'url' => $link['url'],
@@ -285,6 +299,7 @@ class DesignTrace extends DolibarrApi
 			'filesize' => (int) $row->filesize,
 			'sha256' => $row->sha256,
 			'purpose' => $purpose,
+			'storage' => ($s3url !== null ? 's3' : 'local'),
 		);
 	}
 
@@ -345,9 +360,17 @@ class DesignTrace extends DolibarrApi
 		if (!empty($inline) && !DesignTraceClientAccess::is3dFormat((string) $row->format)) {
 			throw new RestException(400, 'Only 3D files (viewer_3d) can be sent inline');
 		}
-		$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
-		if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
-			throw new RestException(404, 'File missing on disk');
+		// Files kept in S3 are fetched from the bucket itself: a 307 to a presigned link
+		$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row, !empty($inline));
+		if ($s3url === false) {
+			throw new RestException(503, 'Storage unavailable');
+		}
+		$fullpath = '';
+		if ($s3url === null) {
+			$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
+			if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
+				throw new RestException(404, 'File missing on disk');
+			}
 		}
 		$actor = trim((string) $actor);
 		if ($actor === '') {
@@ -355,6 +378,9 @@ class DesignTrace extends DolibarrApi
 		}
 		if (DesignTraceClientAccess::logDownload($this->db, $row, $socid, ($previewing ? DesignTraceClientAccess::CHANNEL_ADMIN_PREVIEW : DesignTraceClientAccess::CHANNEL_API_DIRECT), $actor, (trim((string) $client_ip) !== '' ? (string) $client_ip : null), ((string) $user_agent !== '' ? (string) $user_agent : null)) < 0) {
 			throw new RestException(503, 'Error logging the download');
+		}
+		if ($s3url !== null) {
+			DesignTraceClientAccess::redirectToStorage($s3url, DesignTraceClientAccess::fileHeaders($row));
 		}
 		// Restler would encode a return value: send the file ourselves and end the request
 		DesignTraceClientAccess::sendFile($fullpath, $row->filename, !empty($inline), DesignTraceClientAccess::fileHeaders($row));
@@ -509,6 +535,32 @@ class DesignTrace extends DolibarrApi
 			throw new RestException(409, $error);
 		}
 		return array('id' => $res['id'], 'ticket_id' => $res['ticket'], 'eco_id' => $res['eco']);
+	}
+
+	/**
+	 * Production progress of an order: the jobs making it, each item with its steps (print, sand, paint, QC...) done,
+	 * current or upcoming. Steps only: never costs, attempts, failures or machines.
+	 *
+	 * @param	int		$socid		Customer (third party) id
+	 * @param	int		$orderid	Order of the customer (not draft or cancelled)
+	 * @return	array				order_id, order_ref, jobs (job_ref, status ready|in_progress|done, items: label, qty,
+	 *								qty_done, complete, current, steps: label, type, state done|current|upcoming)
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	GET customers/{socid}/orders/{orderid}/progress
+	 *
+	 * @throws RestException 403 Not allowed
+	 * @throws RestException 404 Not an order of the customer
+	 */
+	public function getOrderProgress($socid, $orderid)
+	{
+		$socid = $this->checkCustomer($socid);
+		$order = DesignTraceCustomerPortal::fetchCustomerDocument($this->db, $socid, 'commande', (int) $orderid);
+		if (!$order || (int) $order->status === Commande::STATUS_CANCELED) {
+			throw new RestException(404, 'Not an order of this customer');
+		}
+		return array('order_id' => (int) $order->id, 'order_ref' => (string) $order->ref, 'jobs' => DesignTraceJobProgress::fetchOrderProgress($this->db, (int) $order->id));
 	}
 
 	/**
@@ -821,6 +873,7 @@ class DesignTrace extends DolibarrApi
 		if ($doc['element'] == 'commande') {
 			$result['delivered'] = ((int) $doc['doc_status'] === Commande::STATUS_CLOSED);
 			$result['reorder'] = $doc['reorder'] ?: array('possible' => false, 'pending_quote_id' => 0);
+			$result['progress'] = $doc['progress'];
 		}
 		return $result;
 	}
@@ -1901,12 +1954,22 @@ class DesignTrace extends DolibarrApi
 		if (!empty($inline) && !DesignTraceClientAccess::is3dFormat((string) $row->format)) {
 			throw new RestException(400, 'Only 3D files (viewer_3d) can be sent inline');
 		}
-		$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
-		if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
-			throw new RestException(404, 'File missing on disk');
+		$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row, !empty($inline));
+		if ($s3url === false) {
+			throw new RestException(503, 'Storage unavailable');
+		}
+		$fullpath = '';
+		if ($s3url === null) {
+			$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
+			if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
+				throw new RestException(404, 'File missing on disk');
+			}
 		}
 		if (DesignTraceClientAccess::logDownload($this->db, $row, (int) $row->fk_soc, DesignTraceClientAccess::CHANNEL_ADMIN_PREVIEW, 'api:'.DolibarrApiAccess::$user->login) < 0) {
 			throw new RestException(503, 'Error logging the download');
+		}
+		if ($s3url !== null) {
+			DesignTraceClientAccess::redirectToStorage($s3url, DesignTraceClientAccess::fileHeaders($row));
 		}
 		DesignTraceClientAccess::sendFile($fullpath, $row->filename, !empty($inline), DesignTraceClientAccess::fileHeaders($row));
 	}
@@ -2786,6 +2849,29 @@ class DesignTrace extends DolibarrApi
 		$to = $this->parseDate($to) ?: dol_now();
 		$from = $this->parseDate($from) ?: dol_time_plus_duree($to, -12, 'm');
 		return DesignTraceStaff::fetchMetrics($this->db, DolibarrApiAccess::$user, (int) $from, (int) $to);
+	}
+
+	/**
+	 * Estimator statistics for instant quotes, from the production attempts recorded in the period (default the last
+	 * 12 months): per material the failure rate and the use over plan (%, used + waste against qty per run × good
+	 * runs); per machine the failure rate, minutes over plan (%), hourly rate and the actual cost per good hour.
+	 *
+	 * @param	string	$from	Start (date or timestamp)
+	 * @param	string	$to		End (date or timestamp)
+	 * @return	array			from, to, materials, machines, totals (jobs, runs, failed_runs, failure_rate)
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	GET staff/estimator-stats
+	 *
+	 * @throws RestException 403 Needs the right to read production jobs
+	 */
+	public function getStaffEstimatorStats($from = '', $to = '')
+	{
+		$this->checkStaff('job', 'read');
+		$to = $this->parseDate($to) ?: dol_now();
+		$from = $this->parseDate($from) ?: dol_time_plus_duree($to, -12, 'm');
+		return DesignTraceJobProgress::fetchEstimatorStats($this->db, (int) $from, (int) $to);
 	}
 
 	/**

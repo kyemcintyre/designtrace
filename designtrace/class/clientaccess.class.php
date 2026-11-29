@@ -339,6 +339,56 @@ class DesignTraceClientAccess
 	}
 
 	/**
+	 * Presigned S3 link of a file kept in S3: downloads of S3 files go straight to the bucket, never through Dolibarr
+	 *
+	 * @param	DoliDB		$db			Database handler
+	 * @param	stdClass	$row		Row from fetchVisibleFiles() (file_id, rev_id, filename)
+	 * @param	bool		$inline		Shown in place (3D viewer)
+	 * @return	string|false|null		URL; null when the file is on disk; false when S3 cannot be used (storage error)
+	 */
+	public static function getPresignedUrl($db, $row, $inline = false)
+	{
+		dol_include_once('/designtrace/class/revisionfile.class.php');
+		dol_include_once('/designtrace/class/storage.class.php');
+		$file = new RevisionFile($db);
+		if (empty($row->file_id) || $file->fetch((int) $row->file_id) <= 0 || (string) $file->storage !== DesignTraceStorage::S3) {
+			return null;
+		}
+		$url = DesignTraceStorage::getDownloadUrl($file, (string) $row->filename, $inline);
+		if ($url === '') {
+			dol_syslog(__METHOD__.' file '.((int) $file->id).': '.DesignTraceStorage::$error, LOG_ERR);
+			return false;
+		}
+		return $url;
+	}
+
+	/**
+	 * Send the caller to a presigned S3 link and stop (307: the same GET, on the bucket)
+	 *
+	 * @param	string					$url		Presigned URL
+	 * @param	array<string,string>	$headers	Extra headers (name => value), e.g. X-Content-SHA256
+	 * @return	void
+	 */
+	public static function redirectToStorage($url, $headers = array())
+	{
+		while (ob_get_level() > 0) {
+			ob_end_clean();
+		}
+		header_remove('Content-Encoding');
+		header('Cache-Control: private, no-store');
+		header('Referrer-Policy: no-referrer');
+		foreach ($headers as $name => $value) {
+			$name = preg_replace('/[^A-Za-z0-9-]/', '', (string) $name);
+			if ($name !== '') {
+				header($name.': '.str_replace(array("\r", "\n"), '', (string) $value));
+			}
+		}
+		header('X-DesignTrace-Storage: s3');
+		header('Location: '.str_replace(array("\r", "\n"), '', $url), true, 307);
+		exit;
+	}
+
+	/**
 	 * Record a customer download
 	 *
 	 * @param	DoliDB		$db			Database handler

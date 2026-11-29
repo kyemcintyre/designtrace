@@ -91,7 +91,7 @@ abstract class DesignTraceTestCase extends TestCase
 
 		$roots = array();
 		$base = $conf->designtrace->multidir_output[$conf->entity] ?? (DOL_DATA_ROOT.'/designtrace');
-		foreach (array('design', 'component', 'componentrevision', 'changeorder') as $sub) {
+		foreach (array('design', 'component', 'componentrevision', 'changeorder', 'job') as $sub) {
 			$roots[] = $base.'/'.$sub;
 		}
 		foreach (array('propal', 'commande', 'ticket') as $module) {
@@ -328,6 +328,40 @@ abstract class DesignTraceTestCase extends TestCase
 		}
 		$order->fetch($order->id);
 		return $order;
+	}
+
+	/**
+	 * A warehouse (production jobs move material through one when the Stock module is on)
+	 *
+	 * @return	?Entrepot	null when the Stock module is off
+	 */
+	protected function newWarehouse()
+	{
+		if (!isModEnabled('stock')) {
+			return null;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/product/stock/class/entrepot.class.php';
+		$warehouse = new Entrepot($this->db);
+		$warehouse->ref = 'ZZ-WS-'.mt_rand(10000, 99999);
+		$warehouse->label = $warehouse->ref;	// Entrepot::create() stores the label as the ref
+		$warehouse->statut = 1;
+		$this->assertGreaterThan(0, $warehouse->create($this->user), (string) $warehouse->error);
+		return $warehouse;
+	}
+
+	/**
+	 * Put a product in stock (Dolibarr refuses negative stock by default)
+	 *
+	 * @return	void
+	 */
+	protected function putInStock($product, $warehouse, $qty, $lot = '')
+	{
+		if (!$warehouse) {
+			return;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/product/stock/class/mouvementstock.class.php';
+		$movement = new MouvementStock($this->db);
+		$this->assertGreaterThan(0, $movement->reception($this->user, $product->id, $warehouse->id, $qty, 1.5, 'ZZ seed', '', '', $lot), implode(', ', (array) $movement->errors));
 	}
 
 	protected function newTicket($socid, $subject = 'ZZ test ticket')

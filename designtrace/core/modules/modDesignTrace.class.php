@@ -725,6 +725,92 @@ class modDesignTrace extends DolibarrModules
 			'object' => 'ChangeOrder'
 		);
 		/* END MODULEBUILDER LEFTMENU CHANGEORDER */
+		// Production jobs (kept outside the Module Builder blocks)
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=designtrace',
+			'type' => 'left',
+			'titre' => 'Jobs',
+			'prefix' => img_picto('', 'fa-industry', 'class="paddingright pictofixedwidth valignmiddle"'),
+			'mainmenu' => 'designtrace',
+			'leftmenu' => 'designtrace_job',
+			'url' => '/designtrace/job_list.php',
+			'langs' => 'designtrace@designtrace',
+			'position' => 1000 + $r,
+			'enabled' => 'isModEnabled("designtrace")',
+			'perms' => '$user->hasRight("designtrace", "job", "read")',
+			'target' => '',
+			'user' => 2,
+		);
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=designtrace,fk_leftmenu=designtrace_job',
+			'type' => 'left',
+			'titre' => 'JobList',
+			'mainmenu' => 'designtrace',
+			'leftmenu' => 'designtrace_job_list',
+			'url' => '/designtrace/job_list.php',
+			'langs' => 'designtrace@designtrace',
+			'position' => 1000 + $r,
+			'enabled' => 'isModEnabled("designtrace")',
+			'perms' => '$user->hasRight("designtrace", "job", "read")',
+			'target' => '',
+			'user' => 2,
+		);
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=designtrace,fk_leftmenu=designtrace_job',
+			'type' => 'left',
+			'titre' => 'NewJob',
+			'mainmenu' => 'designtrace',
+			'leftmenu' => 'designtrace_job_new',
+			'url' => '/designtrace/job_card.php?action=create',
+			'langs' => 'designtrace@designtrace',
+			'position' => 1000 + $r,
+			'enabled' => 'isModEnabled("designtrace")',
+			'perms' => '$user->hasRight("designtrace", "job", "write")',
+			'target' => '',
+			'user' => 2,
+		);
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=designtrace,fk_leftmenu=designtrace_job',
+			'type' => 'left',
+			'titre' => 'JobTemplates',
+			'mainmenu' => 'designtrace',
+			'leftmenu' => 'designtrace_job_templates',
+			'url' => '/designtrace/job_template_list.php',
+			'langs' => 'designtrace@designtrace',
+			'position' => 1000 + $r,
+			'enabled' => 'isModEnabled("designtrace")',
+			'perms' => '$user->hasRight("designtrace", "job", "read")',
+			'target' => '',
+			'user' => 2,
+		);
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=designtrace,fk_leftmenu=designtrace_job',
+			'type' => 'left',
+			'titre' => 'Shopfloor',
+			'mainmenu' => 'designtrace',
+			'leftmenu' => 'designtrace_shopfloor',
+			'url' => '/designtrace/shopfloor.php',
+			'langs' => 'designtrace@designtrace',
+			'position' => 1000 + $r,
+			'enabled' => 'isModEnabled("designtrace")',
+			'perms' => '$user->hasRight("designtrace", "job", "read")',
+			'target' => '',
+			'user' => 2,
+		);
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=designtrace,fk_leftmenu=designtrace_job',
+			'type' => 'left',
+			'titre' => 'JobMachineQueue',
+			'mainmenu' => 'designtrace',
+			'leftmenu' => 'designtrace_machinequeue',
+			'url' => '/designtrace/machine_queue.php',
+			'langs' => 'designtrace@designtrace',
+			'position' => 1000 + $r,
+			'enabled' => 'isModEnabled("designtrace")',
+			'perms' => '$user->hasRight("designtrace", "job", "read")',
+			'target' => '',
+			'user' => 2,
+		);
 		/* BEGIN MODULEBUILDER LEFTMENU LICENCE */
 		$this->menu[$r++] = array(
 			'fk_menu' => 'fk_mainmenu=designtrace',
@@ -953,6 +1039,11 @@ class modDesignTrace extends DolibarrModules
 		// Revision credits a product grants per unit sold, and how long they last (months, 0 = never; empty = the setup's default)
 		$extrafields->addExtraField('designtrace_credits', 'DesignTraceCreditsPerUnit', 'int', 101, '10', 'product', 0, 0, '', '', 1, '', '1', 'DesignTraceCreditsPerUnitHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
 		$extrafields->addExtraField('designtrace_credit_months', 'DesignTraceCreditMonths', 'int', 102, '10', 'product', 0, 0, '', '', 1, '', '1', 'DesignTraceCreditMonthsHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
+
+		// Hourly rate of a machine (Dolibarr resource) for production job costing; the Resource module owns the table
+		if (isModEnabled('resource')) {
+			$extrafields->addExtraField('designtrace_hourly_rate', 'DesignTraceHourlyRate', 'price', 103, '24,8', 'resource', 0, 0, '', '', 1, '', '1', 'DesignTraceHourlyRateHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
+		}
 
 		// Create extrafields during init
 		//include_once DOL_DOCUMENT_ROOT.'/core/class/extrafields.class.php';
