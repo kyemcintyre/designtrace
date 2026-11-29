@@ -106,11 +106,17 @@ class DesignFilesController extends Controller
 			if (!$row) {
 				$context->setEventMessage($langs->trans('WebPortalDesignFileNotAvailable'), 'errors');
 			} else {
-				$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
-				if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
+				$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row);
+				$fullpath = ($s3url === null ? DesignTraceClientAccess::getFilePath($this->db, $row) : '');
+				if ($s3url === false) {
+					$context->setEventMessage($langs->trans('ErrorStorageUnavailable'), 'errors');
+				} elseif ($s3url === null && ($fullpath === '' || !is_file(dol_osencode($fullpath)))) {
 					$context->setEventMessage($langs->trans('ErrorFileNotFound', $row->filename), 'errors');
 				} else {
 					DesignTraceClientAccess::logDownload($this->db, $row, $socid, DesignTraceClientAccess::CHANNEL_WEBPORTAL, $this->getActor());
+					if ($s3url !== null) {
+						DesignTraceClientAccess::redirectToStorage($s3url);	// Straight from the bucket
+					}
 					DesignTraceClientAccess::sendFile($fullpath, $row->filename);
 				}
 			}

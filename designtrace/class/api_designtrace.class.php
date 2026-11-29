@@ -277,7 +277,20 @@ class DesignTrace extends DolibarrApi
 		if ($purpose == 'view' && !DesignTraceClientAccess::is3dFormat((string) $row->format)) {
 			throw new RestException(400, 'Only 3D files (viewer_3d) can be opened in the viewer');
 		}
-		$link = DesignTraceClientAccess::buildSignedUrl($row, $socid, $actor, $purpose == 'view');
+		// Files kept in S3: a presigned link to the bucket (logged now, as nothing passes through Dolibarr later)
+		$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row, $purpose == 'view');
+		if ($s3url === false) {
+			throw new RestException(503, 'Storage unavailable');
+		}
+		if ($s3url !== null) {
+			if (DesignTraceClientAccess::logDownload($this->db, $row, $socid, ($purpose == 'view' ? DesignTraceClientAccess::CHANNEL_VIEWER : DesignTraceClientAccess::CHANNEL_API), $actor) < 0) {
+				throw new RestException(503, 'Error logging the download');
+			}
+			$ttl = (getDolGlobalInt('DESIGNTRACE_LINK_TTL') > 0 ? getDolGlobalInt('DESIGNTRACE_LINK_TTL') : 300);
+			$link = array('url' => $s3url, 'expires' => dol_now() + min($ttl, DesignTraceS3Client::PRESIGN_MAX_SECONDS));
+		} else {
+			$link = DesignTraceClientAccess::buildSignedUrl($row, $socid, $actor, $purpose == 'view');
+		}
 
 		return array(
 			'url' => $link['url'],
@@ -286,6 +299,7 @@ class DesignTrace extends DolibarrApi
 			'filesize' => (int) $row->filesize,
 			'sha256' => $row->sha256,
 			'purpose' => $purpose,
+			'storage' => ($s3url !== null ? 's3' : 'local'),
 		);
 	}
 
@@ -346,9 +360,17 @@ class DesignTrace extends DolibarrApi
 		if (!empty($inline) && !DesignTraceClientAccess::is3dFormat((string) $row->format)) {
 			throw new RestException(400, 'Only 3D files (viewer_3d) can be sent inline');
 		}
-		$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
-		if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
-			throw new RestException(404, 'File missing on disk');
+		// Files kept in S3 are fetched from the bucket itself: a 307 to a presigned link
+		$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row, !empty($inline));
+		if ($s3url === false) {
+			throw new RestException(503, 'Storage unavailable');
+		}
+		$fullpath = '';
+		if ($s3url === null) {
+			$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
+			if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
+				throw new RestException(404, 'File missing on disk');
+			}
 		}
 		$actor = trim((string) $actor);
 		if ($actor === '') {
@@ -356,6 +378,9 @@ class DesignTrace extends DolibarrApi
 		}
 		if (DesignTraceClientAccess::logDownload($this->db, $row, $socid, ($previewing ? DesignTraceClientAccess::CHANNEL_ADMIN_PREVIEW : DesignTraceClientAccess::CHANNEL_API_DIRECT), $actor, (trim((string) $client_ip) !== '' ? (string) $client_ip : null), ((string) $user_agent !== '' ? (string) $user_agent : null)) < 0) {
 			throw new RestException(503, 'Error logging the download');
+		}
+		if ($s3url !== null) {
+			DesignTraceClientAccess::redirectToStorage($s3url, DesignTraceClientAccess::fileHeaders($row));
 		}
 		// Restler would encode a return value: send the file ourselves and end the request
 		DesignTraceClientAccess::sendFile($fullpath, $row->filename, !empty($inline), DesignTraceClientAccess::fileHeaders($row));
@@ -1929,12 +1954,22 @@ class DesignTrace extends DolibarrApi
 		if (!empty($inline) && !DesignTraceClientAccess::is3dFormat((string) $row->format)) {
 			throw new RestException(400, 'Only 3D files (viewer_3d) can be sent inline');
 		}
-		$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
-		if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
-			throw new RestException(404, 'File missing on disk');
+		$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row, !empty($inline));
+		if ($s3url === false) {
+			throw new RestException(503, 'Storage unavailable');
+		}
+		$fullpath = '';
+		if ($s3url === null) {
+			$fullpath = DesignTraceClientAccess::getFilePath($this->db, $row);
+			if ($fullpath === '' || !is_file(dol_osencode($fullpath))) {
+				throw new RestException(404, 'File missing on disk');
+			}
 		}
 		if (DesignTraceClientAccess::logDownload($this->db, $row, (int) $row->fk_soc, DesignTraceClientAccess::CHANNEL_ADMIN_PREVIEW, 'api:'.DolibarrApiAccess::$user->login) < 0) {
 			throw new RestException(503, 'Error logging the download');
+		}
+		if ($s3url !== null) {
+			DesignTraceClientAccess::redirectToStorage($s3url, DesignTraceClientAccess::fileHeaders($row));
 		}
 		DesignTraceClientAccess::sendFile($fullpath, $row->filename, !empty($inline), DesignTraceClientAccess::fileHeaders($row));
 	}

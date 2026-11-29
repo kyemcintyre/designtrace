@@ -488,10 +488,16 @@ A per-design allowance of small post-delivery changes, a client-visible ledger. 
   local→S3 re-checks the SHA-256 first, S3→local downloads and checks it; event `AC_DESIGNTRACE_FILE_STORAGE`).
   `deleteFile()`, `renameFile()`, `verifyFiles()` (S3: HEAD size, `missing`, `changed`, `error` when unreachable) and
   `delete()` (objects deleted after commit, failures logged) know both.
-- Reads: `DesignTraceStorage::getReadablePath()` = disk path, or for S3 a cached copy in `dir_temp/s3cache/{id}-{sha256}`
-  checked against the SHA-256 on download. `DesignTraceClientAccess::getFilePath()` uses it, so the API, the Web portal,
-  `public/download.php` and the staff API serve S3 files unchanged. Staff downloads of S3 files go through
-  `revisionfile_download.php` (core `document.php` only serves files on disk).
+- Downloads of S3 files never pass through Dolibarr (Kye's choice): `DesignTraceS3Client::presignGet()` (SigV4 query
+  string, tested against AWS's presigned example, response-content-type/-disposition/-cache-control signed in, at most
+  7 days) via `DesignTraceStorage::getDownloadUrl()` (lifetime `DESIGNTRACE_LINK_TTL`, default 300 s).
+  `DesignTraceClientAccess::getPresignedUrl()` returns the URL, null for a file on disk, false when S3 is unusable (503);
+  after the usual access checks and logging, `redirectToStorage()` answers 307 with the `X-Content-SHA256`/`X-DesignTrace-*`
+  headers and `X-DesignTrace-Storage: s3`: API `/content` (customer and staff), the Web portal, `public/download.php`
+  and `revisionfile_download.php` (staff, core `document.php` only serves files on disk). API `/link` returns the
+  presigned URL itself (`storage: s3`), logged when given. Files on disk are streamed as before.
+  `DesignTraceStorage::getReadablePath()` (cached copy in `dir_temp/s3cache/{id}-{sha256}`, SHA-checked) is left for
+  internal reads (moving storage).
 - Files tab: Storage column (select with the right, when S3 is set up), location on upload (with the right; others get
   the default). Tests use `DesignTraceStorage::$client` = an in-memory fake (`StorageTest`).
 

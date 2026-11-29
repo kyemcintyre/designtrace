@@ -194,6 +194,42 @@ class DesignTraceStorage
 	}
 
 	/**
+	 * Presigned S3 link to download a file straight from the bucket (Dolibarr is not in the data path). Lifetime
+	 * DESIGNTRACE_LINK_TTL (default 300 s, at most 7 days); the name and type the browser gets are signed into it.
+	 *
+	 * @param	RevisionFile	$file		File kept in S3
+	 * @param	string			$filename	Name given to the browser
+	 * @param	bool			$inline		Shown in place (3D viewer) rather than saved
+	 * @param	int				$ttl		Lifetime in seconds, 0 = the setting
+	 * @return	string						URL, '' if KO (see self::$error)
+	 */
+	public static function getDownloadUrl($file, $filename, $inline = false, $ttl = 0)
+	{
+		self::$error = '';
+		if ((string) $file->storage !== self::S3 || (string) $file->storage_key === '') {
+			return self::fail('Not an S3 file');
+		}
+		$client = self::getClient();
+		if ($client === null) {
+			return self::fail('S3 storage is not set up');
+		}
+		if ($ttl <= 0) {
+			$ttl = (getDolGlobalInt('DESIGNTRACE_LINK_TTL') > 0 ? getDolGlobalInt('DESIGNTRACE_LINK_TTL') : 300);
+		}
+		$filename = str_replace(array('"', "\r", "\n"), '', basename((string) $filename));
+		$type = dol_mimetype($filename);
+		if (!dolIsAllowedForPreview($filename)) {
+			$type = 'application/octet-stream';
+		}
+		$ascii = preg_replace('/[^\x20-\x7E]/', '_', $filename);
+		return $client->presignGet((string) $file->storage_key, $ttl, array(
+			'response-content-type' => $type,
+			'response-content-disposition' => ($inline ? 'inline' : 'attachment').'; filename="'.$ascii.'"; filename*=UTF-8\'\''.rawurlencode($filename),
+			'response-cache-control' => 'private, no-store',
+		));
+	}
+
+	/**
 	 * Local path to read a revision file's content from: its place in the revision's directory, or for an S3
 	 * file a cached copy, downloaded when needed and checked against the recorded SHA-256
 	 *

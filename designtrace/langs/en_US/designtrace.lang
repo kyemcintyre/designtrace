@@ -1127,3 +1127,4 @@ WebPortalProgress = Progress
 WebPortalProgressComplete = finished
 WebPortalProgressDone = %s of %s made
 WebPortalProgressNow = (now)
+ErrorStorageUnavailable = The file store is not reachable just now. Try again later.

@@ -79,13 +79,24 @@ completes, or as soon as a grant is given for it.
 | `GET customers/{socid}/files[?element]` | Files the customer can download, one entry per file and document. |
 | `GET customers/{socid}/documents/{element}/{docid}/files` | Files through one document. |
 | `GET customers/{socid}/files/{fileid}/content[?element&docid&actor&client_ip&user_agent&inline=1&admin_preview=1]` | **The file itself**, streamed to your backend (use this when Dolibarr is not public). Headers `X-Content-SHA256`, `X-DesignTrace-File-Id`, `X-DesignTrace-Revision` (the revision's ref) and `X-DesignTrace-Revision-Id` (its id). `inline=1` only for 3D files (`viewer_3d`), e.g. for a 3D viewer. `admin_preview=1` is for staff acting as the customer in the portal: the licence need not be accepted (the file must still be visible to the customer), the API user must be a staff user (not an external user) with the right to read designs (`403` otherwise), and the download is logged on its own channel (`adminpreview`) that the customer's download log and history never show. Never pass it for the customer's own requests. |
-| `GET customers/{socid}/files/{fileid}/link[?element&docid&actor&purpose=view]` | A short-lived signed link instead, for when the customer's browser can reach Dolibarr. |
+| `GET customers/{socid}/files/{fileid}/link[?element&docid&actor&purpose=view]` | A short-lived link instead: `url`, `expires`, `filename`, `filesize`, `sha256`, `purpose`, `storage` (`local` or `s3`). For a file on disk, a signed Dolibarr link (the customer's browser must reach Dolibarr). For a file kept in S3, a **presigned S3 link** straight to the bucket (logged when the link is given). |
 | `GET customers/{socid}/downloads[?limit]` | The customer's download log (staff previews are left out). |
 
 File entries: `file_id`, `filename`, `format`, `filesize`, `sha256`, `viewer_3d`, `revision_*`,
 `component_*`, `is_proof`, `document_type`, `document_id`, `document_ref`. Customers only ever see
 presentation files, and source files where the design is not workshop-owned and its licence
 allows them; "Visible on completion" files once the order is delivered. Every download is logged.
+
+**Files kept in S3** (the file's storage is set per file on the revision's Files tab) never pass through
+Dolibarr: after the same access checks and logging, `/content` answers **`307`** with `Location` = a presigned S3
+GET link (lifetime `DESIGNTRACE_LINK_TTL`, default 300 s) and the same `X-Content-SHA256`, `X-DesignTrace-*`
+headers, plus `X-DesignTrace-Storage: s3`. The name and type of the download are signed into the link. Your
+backend then fetches the object from the bucket and should check its SHA-256 against `X-Content-SHA256`.
+**Do not let your HTTP client forward `DOLAPIKEY` to the bucket**: Go's `http.Client` drops only
+`Authorization` and cookies on a redirect to another host, so set `CheckRedirect` to delete `DOLAPIKEY` (or stop
+at the 307 and fetch `Location` with a fresh request). `.../link?purpose=view` gives an inline link: the bucket
+needs a CORS rule for the viewer's origin. Files on disk are streamed as before. `503` if S3 is not reachable or
+not set up.
 
 ### Licences
 
