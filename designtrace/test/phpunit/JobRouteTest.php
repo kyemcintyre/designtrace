@@ -127,7 +127,8 @@ class JobRouteTest extends DesignTraceTestCase
 		$kit = $this->newProduct('Kit', Product::TYPE_PRODUCT);
 		$order = $this->newOrder($soc->id, false);
 		$order->addline('ZZ kit', 20, 2, 0, 0, 0, $kit->id);
-		$order->valid($this->user);
+		$order->fetch($order->id);
+		$this->assertOk($order->valid($this->user), $order, 'Validate order');
 		$order->fetch($order->id);
 		$order->fetch_lines();
 
@@ -143,7 +144,8 @@ class JobRouteTest extends DesignTraceTestCase
 		$quote->add_object_linked('commande', $order->id);
 		$reorder = $this->newOrder($soc->id, false);
 		$reorder->addline('ZZ kit', 20, 5, 0, 0, 0, $kit->id);
-		$reorder->valid($this->user);
+		$reorder->fetch($reorder->id);
+		$this->assertOk($reorder->valid($this->user), $reorder, 'Validate reorder');
 		$reorder->add_object_linked('propal', $quote->id);
 		$reorder->fetch_lines();
 
