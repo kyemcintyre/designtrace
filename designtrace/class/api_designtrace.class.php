@@ -50,6 +50,8 @@ dol_include_once('/designtrace/class/staffapi.class.php');
 dol_include_once('/designtrace/class/doclinks.class.php');
 dol_include_once('/designtrace/class/credits.class.php');
 dol_include_once('/designtrace/class/jobprogress.class.php');
+dol_include_once('/designtrace/class/cadtime.class.php');
+dol_include_once('/designtrace/class/componentlink.class.php');
 
 /**
  * API class for DesignTrace customer files (named DesignTrace so the endpoints are /designtrace/...)
@@ -2875,6 +2877,479 @@ class DesignTrace extends DolibarrApi
 	}
 
 	/**
+	 * Create a design (for the FreeCAD plugin and other CAD tools). It is validated at once so it
+	 * has its number (DSN). Needs the right to change designs.
+	 *
+	 * @param	array	$request_data	`label` (required), `socid` (customer, optional), `project_id`, `ownership` (`customer`, `workshop` or `shared`; default workshop), `confidential` (0/1), `description`
+	 * @phan-param ?array<string,mixed> $request_data
+	 * @phpstan-param ?array<string,mixed> $request_data
+	 * @return	array				id, ref, label, status
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	POST staff/designs
+	 *
+	 * @throws RestException 400 Missing label or bad ownership
+	 * @throws RestException 403 Needs the right to change designs (and to read projects when `project_id` is given)
+	 * @throws RestException 404 Customer or project not found
+	 * @throws RestException 409 Not saved, with the reason
+	 */
+	public function createStaffDesign($request_data = null)
+	{
+		$this->checkStaff('design', 'write');
+		$request_data = is_array($request_data) ? $request_data : array();
+		$label = trim((string) ($request_data['label'] ?? ''));
+		if ($label === '') {
+			throw new RestException(400, 'label is required');
+		}
+		$ownerships = array('customer' => Design::OWNERSHIP_CUSTOMER, 'workshop' => Design::OWNERSHIP_WORKSHOP, 'shared' => Design::OWNERSHIP_SHARED);
+		$ownership = strtolower(trim((string) ($request_data['ownership'] ?? 'workshop')));
+		if (!isset($ownerships[$ownership])) {
+			throw new RestException(400, 'ownership must be customer, workshop or shared');
+		}
+		$design = new Design($this->db);
+		$design->label = $label;
+		$design->ownership = $ownerships[$ownership];
+		$design->confidential = empty($request_data['confidential']) ? 0 : 1;
+		$design->description = (string) ($request_data['description'] ?? '');
+		if (!empty($request_data['socid'])) {
+			$design->fk_soc = $this->checkStaffCustomer((int) $request_data['socid']);
+		}
+		if (!empty($request_data['project_id'])) {
+			$design->fk_project = $this->checkStaffProject((int) $request_data['project_id']);
+		}
+		if ($design->create(DolibarrApiAccess::$user) <= 0) {
+			throw new RestException(409, $design->error ?: 'Design not saved');
+		}
+		if ($design->validate(DolibarrApiAccess::$user) <= 0) {
+			// Do not leave a (PROV) draft behind: the caller would retry and pile them up
+			$reason = $design->error ?: 'Design not validated';
+			$design->delete(DolibarrApiAccess::$user);
+			throw new RestException(409, $reason);
+		}
+		$design->fetch((int) $design->id);
+		return array('id' => (int) $design->id, 'ref' => (string) $design->ref, 'label' => (string) $design->label, 'status' => (int) $design->status);
+	}
+
+	/**
+	 * Create a component (part, assembly or drawing) in a design. It is Active at once and its
+	 * number (`ref`) is returned, so a CAD file can be named after it. Needs the right to change components.
+	 *
+	 * @param	int		$designid		Design id
+	 * @param	array	$request_data	`type` (`part`, `assembly` or `drawing`; required), `drawing_type` (`concept`, `proof` or `tds`, drawings only), `label`, `description`, `finish`, `weight`
+	 * @phan-param ?array<string,mixed> $request_data
+	 * @phpstan-param ?array<string,mixed> $request_data
+	 * @return	array				id, ref, type, label
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	POST staff/designs/{designid}/components
+	 *
+	 * @throws RestException 400 Bad type or drawing type
+	 * @throws RestException 403 Needs the right to change components
+	 * @throws RestException 404 Design not found
+	 * @throws RestException 409 The design is archived, or not saved (with the reason)
+	 */
+	public function createStaffComponent($designid, $request_data = null)
+	{
+		$this->checkStaff('component', 'write');
+		$design = $this->getStaffDesign((int) $designid);
+		if ((int) $design->status === Design::STATUS_CANCELED) {
+			// The create form only offers designs that are not archived: the API follows
+			throw new RestException(409, 'The design is archived; reactivate it before adding components');
+		}
+		$request_data = is_array($request_data) ? $request_data : array();
+		$types = array('part' => Component::TYPE_PART, 'assembly' => Component::TYPE_ASSEMBLY, 'drawing' => Component::TYPE_DRAWING);
+		$type = strtolower(trim((string) ($request_data['type'] ?? '')));
+		if (!isset($types[$type])) {
+			throw new RestException(400, 'type must be part, assembly or drawing');
+		}
+		$drawingtypes = array('concept' => Component::DRAWING_CONCEPT, 'proof' => Component::DRAWING_PROOF, 'tds' => Component::DRAWING_TDS);
+		$drawingtype = null;
+		if ($type === 'drawing') {
+			$name = strtolower(trim((string) ($request_data['drawing_type'] ?? '')));
+			if (!isset($drawingtypes[$name])) {
+				throw new RestException(400, 'drawing_type must be concept, proof or tds for a drawing');
+			}
+			$drawingtype = $drawingtypes[$name];
+		} elseif (!empty($request_data['drawing_type'])) {
+			throw new RestException(400, 'drawing_type is only for drawings');
+		}
+		$component = new Component($this->db);
+		$component->fk_design = (int) $design->id;
+		$component->type = $types[$type];
+		$component->drawing_type = $drawingtype;
+		$component->label = (string) ($request_data['label'] ?? '');
+		$component->description = (string) ($request_data['description'] ?? '');
+		if (isset($request_data['finish'])) {
+			$component->finish = (string) $request_data['finish'];
+		}
+		if (isset($request_data['weight']) && is_numeric($request_data['weight'])) {
+			$component->weight = (float) $request_data['weight'];
+		}
+		if ($component->create(DolibarrApiAccess::$user) <= 0) {
+			throw new RestException(409, $component->error ?: 'Component not saved');
+		}
+		$component->fetch((int) $component->id);
+		return array('id' => (int) $component->id, 'ref' => (string) $component->ref, 'type' => $type, 'label' => (string) $component->label);
+	}
+
+	/**
+	 * Start a new Draft revision of a component, with the next letter (A, B, ...). Only one
+	 * revision can be open (Draft or In review) at a time. Needs the right to change revisions.
+	 *
+	 * @param	int		$componentid	Component id
+	 * @param	array	$request_data	`eco_id` (optional: the ECO the change belongs to), `description`, `material`, `process`, `machine`
+	 * @phan-param ?array<string,mixed> $request_data
+	 * @phpstan-param ?array<string,mixed> $request_data
+	 * @return	array				id, ref, rev, status
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	POST staff/components/{componentid}/revisions
+	 *
+	 * @throws RestException 403 Needs the right to change revisions
+	 * @throws RestException 404 Component not found
+	 * @throws RestException 409 A revision is already open, the ECO does not fit, or not saved
+	 */
+	public function createStaffRevision($componentid, $request_data = null)
+	{
+		$this->checkStaff('componentrevision', 'write');
+		$component = $this->getStaffComponent((int) $componentid);
+		$request_data = is_array($request_data) ? $request_data : array();
+		$revision = new ComponentRevision($this->db);
+		$revision->fk_component = (int) $component->id;
+		if (!empty($request_data['eco_id'])) {
+			$revision->fk_eco = (int) $request_data['eco_id'];
+		}
+		foreach (array('description', 'material', 'process', 'machine') as $field) {
+			if (isset($request_data[$field])) {
+				$revision->$field = (string) $request_data[$field];
+			}
+		}
+		if ($revision->create(DolibarrApiAccess::$user) <= 0) {
+			throw new RestException(409, $revision->error ?: 'Revision not saved');
+		}
+		$revision->fetch((int) $revision->id);
+		return array('id' => (int) $revision->id, 'ref' => (string) $revision->ref, 'rev' => (string) $revision->rev, 'status' => (int) $revision->status);
+	}
+
+	/**
+	 * Add a file to a Draft revision. A file with the same name is replaced. The role is guessed
+	 * from the extension unless given. Executables are neutralised (`.noexe`) and the size is
+	 * limited by the module setting and PHP. Needs the right to change revisions.
+	 *
+	 * @param	int		$revid			Revision id
+	 * @param	string	$filename		File name {@from body}
+	 * @param	string	$filecontent	Content, base64 encoded {@from body}
+	 * @param	string	$role			`source`, `presentation` or `production`; empty to guess {@from body}
+	 * @return	array				file_id, filename, role, format, filesize, sha256
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	POST staff/revisions/{revid}/files
+	 *
+	 * @throws RestException 400 Content is not base64, or bad role
+	 * @throws RestException 403 Needs the right to change revisions
+	 * @throws RestException 404 Revision not found
+	 * @throws RestException 409 The revision is not a Draft, the file is too large or not allowed
+	 */
+	public function uploadStaffRevisionFile($revid, $filename, $filecontent, $role = '')
+	{
+		global $conf;
+
+		$this->checkStaff('componentrevision', 'write');
+		$revision = $this->getStaffRevision((int) $revid);
+		if ((int) $revision->status !== ComponentRevision::STATUS_DRAFT) {
+			throw new RestException(409, 'Files can only be added to a Draft revision');
+		}
+		$roles = array('' => 0, 'source' => RevisionFile::ROLE_SOURCE, 'presentation' => RevisionFile::ROLE_PRESENTATION, 'production' => RevisionFile::ROLE_PRODUCTION);
+		$rolename = strtolower(trim((string) $role));
+		if (!isset($roles[$rolename])) {
+			throw new RestException(400, 'role must be source, presentation or production');
+		}
+		$filename = trim((string) $filename);
+		if ($filename === '') {
+			throw new RestException(400, 'filename is required');
+		}
+		// Check the size from the encoded length before decoding, so a huge body is never held decoded as well
+		$filecontent = (string) $filecontent;
+		$max = RevisionFile::getMaxUploadBytes();
+		if ($max > 0 && (int) floor(strlen($filecontent) / 4) * 3 > $max + 3) {
+			throw new RestException(409, 'The file is larger than the allowed '.round($max / 1048576, 1).' MB');
+		}
+		$content = base64_decode($filecontent, true);
+		unset($filecontent);
+		if ($content === false || $content === '') {
+			throw new RestException(400, 'filecontent must be base64 encoded and not empty');
+		}
+		if ($max > 0 && strlen($content) > $max) {
+			throw new RestException(409, 'The file is larger than the allowed '.round($max / 1048576, 1).' MB');
+		}
+		$tmpdir = $conf->designtrace->dir_temp;
+		if (dol_mkdir($tmpdir) < 0) {
+			throw new RestException(503, 'Cannot create the temporary directory');
+		}
+		$tmp = tempnam($tmpdir, 'api');
+		if ($tmp === false || file_put_contents($tmp, $content) === false) {
+			throw new RestException(503, 'Cannot write the temporary file');
+		}
+		unset($content);
+		try {
+			$file = $revision->addFile(DolibarrApiAccess::$user, $tmp, $filename, $roles[$rolename], 0);
+		} finally {
+			// addFile() moves the file on success; whatever the outcome (an exception included) nothing stays in dir_temp
+			if (file_exists($tmp)) {
+				@unlink($tmp);
+			}
+		}
+		if (!is_object($file)) {
+			throw new RestException(409, $revision->error ?: 'File not added');
+		}
+		return array('file_id' => (int) $file->id, 'filename' => (string) $file->filename, 'role' => (int) $file->role, 'format' => (string) $file->format, 'filesize' => (int) $file->filesize, 'sha256' => (string) $file->sha256);
+	}
+
+	/**
+	 * Delete a file of a Draft revision. Needs the right to change revisions.
+	 *
+	 * @param	int		$fileid		File id
+	 * @return	array				deleted
+	 * @phan-return array<string,bool>
+	 * @phpstan-return array<string,bool>
+	 *
+	 * @url	DELETE staff/files/{fileid}
+	 *
+	 * @throws RestException 403 Needs the right to change revisions
+	 * @throws RestException 404 File not found
+	 * @throws RestException 409 The revision is locked
+	 */
+	public function deleteStaffRevisionFile($fileid)
+	{
+		$this->checkStaff('componentrevision', 'write');
+		$file = new RevisionFile($this->db);
+		if ($file->fetch((int) $fileid) <= 0) {
+			throw new RestException(404, 'File not found');
+		}
+		$revision = $this->getStaffRevision((int) $file->fk_revision);
+		if ($revision->deleteFile(DolibarrApiAccess::$user, $file) <= 0) {
+			throw new RestException(409, $revision->error ?: 'File not deleted');
+		}
+		return array('deleted' => true);
+	}
+
+	/**
+	 * Send a Draft revision for review (Draft to In review). Refused while it depends on a Draft.
+	 * Needs the right to change revisions.
+	 *
+	 * @param	int		$revid		Revision id
+	 * @return	array				id, status
+	 * @phan-return array<string,int>
+	 * @phpstan-return array<string,int>
+	 *
+	 * @url	POST staff/revisions/{revid}/submit
+	 *
+	 * @throws RestException 403 Needs the right to change revisions
+	 * @throws RestException 404 Revision not found
+	 * @throws RestException 409 Not a Draft, or refused with the reason
+	 */
+	public function submitStaffRevision($revid)
+	{
+		$this->checkStaff('componentrevision', 'write');
+		$revision = $this->getStaffRevision((int) $revid);
+		$res = $revision->validate(DolibarrApiAccess::$user);
+		if ($res <= 0) {
+			throw new RestException(409, $revision->error ?: 'The revision is not a Draft');
+		}
+		return array('id' => (int) $revision->id, 'status' => (int) $revision->status);
+	}
+
+	/**
+	 * Set what a revision uses, depicts or references, in one call. `children` is the whole list:
+	 * links not in it are removed, new ones are added, quantity and note are updated, and the
+	 * "needs update" flags are worked out once at the end. Nothing changes if any entry is
+	 * refused. A link to another revision of the same component replaces the old link, so its
+	 * note and acknowledgement are not kept. Only for a revision that is not released. Needs the right to change revisions.
+	 *
+	 * @param	int		$revid			Parent revision id (Draft or In review)
+	 * @param	array	$request_data	`children`: list of `child_revision_id`, `type` (`uses`, `depicts` or `references`), `qty` (uses only, default 1), `note`
+	 * @phan-param ?array<string,mixed> $request_data
+	 * @phpstan-param ?array<string,mixed> $request_data
+	 * @return	array				created, updated, removed, links (id, child_revision_id, type, qty)
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	PUT staff/revisions/{revid}/children
+	 *
+	 * @throws RestException 400 Bad list
+	 * @throws RestException 403 Needs the right to change revisions
+	 * @throws RestException 404 Revision or child revision not found
+	 * @throws RestException 409 The revision is locked or a link is refused, with the reason
+	 */
+	public function syncStaffRevisionChildren($revid, $request_data = null)
+	{
+		$this->checkStaff('componentrevision', 'write');
+		$parent = $this->getStaffRevision((int) $revid);
+		$request_data = is_array($request_data) ? $request_data : array();
+		if (!isset($request_data['children']) || !is_array($request_data['children'])) {
+			throw new RestException(400, 'children must be a list (it may be empty)');
+		}
+		$types = array('uses' => ComponentLink::TYPE_USES, 'depicts' => ComponentLink::TYPE_DEPICTS, 'references' => ComponentLink::TYPE_REFERENCES);
+		$wanted = array();
+		foreach ($request_data['children'] as $entry) {
+			$childid = (int) (is_array($entry) ? ($entry['child_revision_id'] ?? 0) : 0);
+			$name = strtolower(trim((string) ($entry['type'] ?? '')));
+			if ($childid <= 0 || !isset($types[$name])) {
+				throw new RestException(400, 'Each child needs child_revision_id and a type of uses, depicts or references');
+			}
+			$this->getStaffRevision($childid);	// 404 when missing or in a design the user cannot see
+			$key = $childid.'-'.$types[$name];
+			if (isset($wanted[$key])) {
+				throw new RestException(400, 'The same child and type is listed twice');
+			}
+			$wanted[$key] = array('child' => $childid, 'type' => $types[$name], 'qty' => ($types[$name] === ComponentLink::TYPE_USES ? (isset($entry['qty']) && $entry['qty'] !== '' ? (float) $entry['qty'] : 1.0) : null), 'note' => (isset($entry['note']) ? mb_substr((string) $entry['note'], 0, 255) : null));
+		}
+
+		$user = DolibarrApiAccess::$user;
+		$existing = array();
+		foreach (ComponentLink::fetchForParent($this->db, (int) $parent->id) as $row) {
+			$existing[(int) $row->fk_child.'-'.(int) $row->link_type] = $row;
+		}
+
+		$created = 0;
+		$updated = 0;
+		$removed = 0;
+		$this->db->begin();
+		$fail = function ($message) {
+			$this->db->rollback();
+			throw new RestException(409, $message);
+		};
+		foreach ($existing as $key => $row) {
+			if (isset($wanted[$key])) {
+				continue;
+			}
+			$link = new ComponentLink($this->db);
+			$link->fetch((int) $row->rowid);
+			if ($link->delete($user) <= 0) {
+				$fail($link->error ?: 'Link not removed');
+			}
+			$removed++;
+		}
+		foreach ($wanted as $key => $want) {
+			if (isset($existing[$key])) {
+				$row = $existing[$key];
+				$sameqty = ($want['qty'] === null && $row->qty === null) || ($want['qty'] !== null && $row->qty !== null && abs((float) $row->qty - (float) $want['qty']) < 0.000001);
+				if ($sameqty && (string) $row->note === (string) $want['note']) {
+					continue;
+				}
+				$link = new ComponentLink($this->db);
+				$link->fetch((int) $row->rowid);
+				$link->qty = $want['qty'];
+				$link->note = $want['note'];
+				if ($link->update($user, 1) <= 0) {
+					$fail($link->error ?: 'Link not updated');
+				}
+				$updated++;
+				continue;
+			}
+			$link = new ComponentLink($this->db);
+			$link->fk_parent = (int) $parent->id;
+			$link->fk_child = $want['child'];
+			$link->link_type = $want['type'];
+			$link->qty = $want['qty'];
+			$link->note = $want['note'];
+			if ($link->create($user, 1, true) <= 0) {
+				$fail($link->error ?: 'Link not created');
+			}
+			$created++;
+		}
+		$this->db->commit();
+		ComponentLink::recomputeFlags($this->db);
+
+		$names = array_flip($types);
+		$links = array();
+		foreach (ComponentLink::fetchForParent($this->db, (int) $parent->id) as $row) {
+			$links[] = array('id' => (int) $row->rowid, 'child_revision_id' => (int) $row->fk_child, 'type' => $names[(int) $row->link_type], 'qty' => ($row->qty === null ? null : (float) $row->qty));
+		}
+		return array('created' => $created, 'updated' => $updated, 'removed' => $removed, 'links' => $links);
+	}
+
+	/**
+	 * Say a link flagged "needs update" is fine with the child's current revision (no change
+	 * needed). Needs the right to acknowledge flags.
+	 *
+	 * @param	int		$linkid		Link id
+	 * @param	string	$note		Why no change is needed {@from body}
+	 * @return	array				id, flag_status
+	 * @phan-return array<string,int>
+	 * @phpstan-return array<string,int>
+	 *
+	 * @url	POST staff/links/{linkid}/acknowledge
+	 *
+	 * @throws RestException 400 Note missing
+	 * @throws RestException 403 Needs the right to acknowledge flags
+	 * @throws RestException 404 Link not found
+	 * @throws RestException 409 The link is not flagged
+	 */
+	public function acknowledgeStaffLink($linkid, $note)
+	{
+		$this->checkStaff('componentrevision', 'acknowledgeflag');
+		if (trim((string) $note) === '') {
+			throw new RestException(400, 'note is required');
+		}
+		$link = new ComponentLink($this->db);
+		if ($link->fetch((int) $linkid) <= 0) {
+			throw new RestException(404, 'Link not found');
+		}
+		$this->getStaffRevision((int) $link->fk_parent);
+		if ($link->acknowledge(DolibarrApiAccess::$user, (string) $note) <= 0) {
+			throw new RestException(409, $link->error ?: 'Link not acknowledged');
+		}
+		$link->fetch((int) $link->id);
+		return array('id' => (int) $link->id, 'flag_status' => (int) $link->flag_status);
+	}
+
+	/**
+	 * Log CAD time on a component. It goes to the component's (else its design's) project like the
+	 * CAD time block on the card, so it rolls up to the design. Needs the right to change components
+	 * and to log project time.
+	 *
+	 * @param	int		$componentid	Component id
+	 * @param	array	$request_data	`seconds` (required), `date` (timestamp or date, default today), `note`, `task_id` (default the component's task)
+	 * @phan-param ?array<string,mixed> $request_data
+	 * @phpstan-param ?array<string,mixed> $request_data
+	 * @return	array				time_id
+	 * @phan-return array<string,int>
+	 * @phpstan-return array<string,int>
+	 *
+	 * @url	POST staff/components/{componentid}/time
+	 *
+	 * @throws RestException 400 Bad duration or date
+	 * @throws RestException 403 Needs the right to change components and to log project time
+	 * @throws RestException 404 Component not found
+	 * @throws RestException 409 Not logged, with the reason (e.g. no project)
+	 */
+	public function logStaffComponentTime($componentid, $request_data = null)
+	{
+		$this->checkStaff('component', 'write');
+		if (!DesignTraceCadTime::userCanLog(DolibarrApiAccess::$user)) {
+			throw new RestException(403, 'Needs the right to log project time');
+		}
+		$component = $this->getStaffComponent((int) $componentid);
+		$request_data = is_array($request_data) ? $request_data : array();
+		$seconds = (int) ($request_data['seconds'] ?? 0);
+		if ($seconds <= 0) {
+			throw new RestException(400, 'seconds must be more than 0');
+		}
+		$date = $this->parseDate($request_data['date'] ?? '') ?: dol_now();
+		$error = '';
+		$timeid = DesignTraceCadTime::logTime($this->db, DolibarrApiAccess::$user, $component, (int) ($request_data['task_id'] ?? 0), $date, $seconds, (string) ($request_data['note'] ?? ''), $error);
+		if ($timeid <= 0) {
+			throw new RestException(409, $error ?: 'Time not logged');
+		}
+		return array('time_id' => (int) $timeid);
+	}
+
+	/**
 	 * The module is on, the caller is staff (not an external user) and has the right
 	 *
 	 * @param	string	$object		Right object, e.g. design
@@ -2887,6 +3362,23 @@ class DesignTrace extends DolibarrApi
 		if (!isModEnabled('designtrace') || !empty($user->socid) || !$user->hasRight('designtrace', $object, $perm)) {
 			throw new RestException(403, 'Needs the DesignTrace right "'.$object.' '.$perm.'" (staff users only)');
 		}
+	}
+
+	/**
+	 * @param	int		$projectid	Project id
+	 * @return	int
+	 */
+	private function checkStaffProject($projectid)
+	{
+		$projectid = (int) $projectid;
+		if (!DolibarrApiAccess::$user->hasRight('projet', 'lire')) {
+			throw new RestException(403, 'Needs the right to read projects');
+		}
+		$resql = ($projectid > 0 && isModEnabled('project')) ? $this->db->query("SELECT rowid FROM ".$this->db->prefix()."projet WHERE rowid = ".$projectid." AND entity IN (".getEntity('project').")") : false;
+		if (!$resql || !$this->db->num_rows($resql)) {
+			throw new RestException(404, 'Project not found');
+		}
+		return $projectid;
 	}
 
 	/**
@@ -2926,6 +3418,20 @@ class DesignTrace extends DolibarrApi
 			throw new RestException(404, 'Design not found');
 		}
 		return $design;
+	}
+
+	/**
+	 * @param	int		$componentid	Component id
+	 * @return	Component
+	 */
+	private function getStaffComponent($componentid)
+	{
+		$component = new Component($this->db);
+		if ($component->fetch((int) $componentid) <= 0) {
+			throw new RestException(404, 'Component not found');
+		}
+		$this->getStaffDesign((int) $component->fk_design);
+		return $component;
 	}
 
 	/**

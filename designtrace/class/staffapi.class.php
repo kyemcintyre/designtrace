@@ -677,7 +677,7 @@ class DesignTraceStaff
 	 * @param	DoliDB	$db			Database handler
 	 * @param	Design	$design		Design (the caller has checked the staff user may see it)
 	 * @param	int		$socid		Customer the delivered flags are for (0 = the design's own customer)
-	 * @return	array<string,mixed>	id, ref, label, tree (components, as GET customers/{socid}/designs/{designid}), roots
+	 * @return	array<string,mixed>	id, ref, label, tree (components, as GET customers/{socid}/designs/{designid}, each with `flag`: null, `needs_update` or `indirect`, and each revision with `links`: id, child_revision_id, child_component_id, type, qty), roots
 	 */
 	public static function fetchDesignOverview($db, $design, $socid = 0)
 	{
@@ -729,7 +729,7 @@ class DesignTraceStaff
 			while ($resql && ($c = $db->fetch_object($resql))) {
 				$nodes[(int) $c->rowid] = array('id' => (int) $c->rowid, 'ref' => $c->ref, 'label' => (string) $c->label, 'type' => $typenames[(int) $c->type] ?? 'part',
 					'drawing_type' => ((int) $c->type === 2 ? (int) $c->drawing_type : null), 'design_id' => (int) $c->fk_design, 'design_ref' => $c->design_ref,
-					'external' => ((int) $c->fk_design !== $designid), 'held_revision' => null, 'delivered_revision' => null,
+					'external' => ((int) $c->fk_design !== $designid), 'flag' => null, 'held_revision' => null, 'delivered_revision' => null,
 					'current_revision' => (isset($current[(int) $c->rowid]) ? (int) $current[(int) $c->rowid] : null), 'newer_revision' => false, 'revisions' => array(), 'children' => array());
 			}
 			$files = array();
@@ -750,10 +750,42 @@ class DesignTraceStaff
 				$isdelivered = isset($delivered[(int) $r->rowid]);
 				$nodes[$comp]['revisions'][] = array('id' => (int) $r->rowid, 'rev' => (string) $r->rev, 'ref' => (string) $r->ref, 'status' => (int) $r->status,
 					'date_release' => $db->jdate($r->date_release), 'release_note' => (string) $r->customer_note, 'is_current' => ($nodes[$comp]['current_revision'] === (int) $r->rowid),
-					'is_delivered' => $isdelivered, 'files' => $files[(int) $r->rowid] ?? array());
+					'is_delivered' => $isdelivered, 'files' => $files[(int) $r->rowid] ?? array(), 'links' => array());
 				if ($isdelivered) {
 					$nodes[$comp]['delivered_revision'] = (int) $r->rowid;
 				}
+			}
+
+			// What each revision links to: the exact child revision it pins, so a CAD tool fetches the right one
+			$where = array();
+			foreach ($nodes as $node) {
+				foreach ($node['revisions'] as $rev) {
+					$where[(int) $rev['id']] = (int) $node['id'];
+				}
+			}
+			if ($where) {
+				$linktypes = array(1 => 'uses', 2 => 'depicts', 3 => 'references');
+				$sql = "SELECT l.rowid, l.fk_parent, l.fk_child, l.link_type, l.qty, cr.fk_component as child_comp FROM ".$db->prefix()."designtrace_componentlink as l";
+				$sql .= " INNER JOIN ".$db->prefix()."designtrace_componentrevision as cr ON cr.rowid = l.fk_child";
+				$sql .= " WHERE l.fk_parent IN (".$db->sanitize(implode(',', array_keys($where))).") ORDER BY l.link_type, l.rowid";
+				$resql = $db->query($sql);
+				while ($resql && ($l = $db->fetch_object($resql))) {
+					$compid = $where[(int) $l->fk_parent];
+					foreach ($nodes[$compid]['revisions'] as $i => $rev) {
+						if ($rev['id'] === (int) $l->fk_parent) {
+							$nodes[$compid]['revisions'][$i]['links'][] = array('id' => (int) $l->rowid, 'child_revision_id' => (int) $l->fk_child, 'child_component_id' => (int) $l->child_comp,
+								'type' => $linktypes[(int) $l->link_type] ?? 'references', 'qty' => ($l->qty === null ? null : (float) $l->qty));
+							break;
+						}
+					}
+				}
+			}
+		}
+		// Needs update / indirectly affected, from the active links of each component's current revision
+		$flagnames = array(ComponentLink::FLAG_NEEDS_UPDATE => 'needs_update', ComponentLink::FLAG_INDIRECT => 'indirect');
+		foreach (ComponentLink::getComponentFlags($db, array_keys($nodes)) as $compid => $flag) {
+			if (isset($nodes[$compid], $flagnames[$flag])) {
+				$nodes[$compid]['flag'] = $flagnames[$flag];
 			}
 		}
 		$childof = array();
