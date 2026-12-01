@@ -275,6 +275,7 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertEquals(40, (float) $quote->lines[1]->subprice);
 		$this->assertStringContainsString('90 min planned', (string) $quote->lines[1]->desc);
 		$this->db->query("UPDATE ".$this->db->prefix()."designtrace_jobstep SET planned_minutes = 120 WHERE rowid = ".((int) $step->id));
+		$step->planned_minutes = 120;	// recordAttempt() saves the step as it has it
 		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
 		$quote->fetch($quote->id);
 		$this->assertCount(2, $quote->lines, 'Updated, not added again');
