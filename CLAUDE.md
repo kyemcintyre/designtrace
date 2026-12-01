@@ -591,7 +591,13 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   when Resource was turned on after DesignTrace. `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
   overrun, price editable: product sale price else PMP, machine rate per hour) adds a line to the draft invoice an earlier
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
-  Block on the job card (not drafts). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
+  Block on the job card (drafts too). **Machine time charged with a service**: Resource extrafield
+  `designtrace_billing_service` (a service product, its price per hour; created on activation) makes the machine's
+  charge planned minutes × max(1, runs not failed) × that price (`getMachineCharges()`), while its hourly rate stays the
+  cost; revenue adds it (the order line as it stands once synced), bill extra on that machine uses the service.
+  "Add machine time to <ref>" (`syncMachineLines()`, job write + quote/order create, draft documents only) adds a
+  service line per machine to the job's order, else its quote, or updates its qty; lines are mapped in
+  `llx_designtrace_jobdocline` and follow the job from the quote to the order (`moveMachineLines()`). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
   Done/Closed job with good parts of it). Tests: `JobCostTest`.
 - Machine queue (phase 6, `machine_queue.php`, `class/jobqueue.class.php` `DesignTraceJobQueue`,
   `lib/designtrace_jobqueue.lib.php`, `js/machinequeue.js`, `css/machinequeue.css`, column `jobstep.queue_position`):

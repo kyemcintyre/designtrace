@@ -118,6 +118,8 @@ class DesignTraceJobQuote
 					return -1;
 				}
 			}
+			dol_include_once('/designtrace/class/jobcost.class.php');
+			DesignTraceJobCost::moveMachineLines($db, (int) $job->id, $map);
 			$moved++;
 			dol_syslog(__METHOD__.' job '.$job->ref.' moved from quote '.((int) $quoteid).' to order '.$order->ref, LOG_INFO);
 		}

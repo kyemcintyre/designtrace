@@ -237,9 +237,7 @@ if ($object->id > 0 && $action != 'edit' && $action != 'create') {
 	print '<div class="tabsAction">'.designtraceJobButtons($object, $user).'</div>';
 
 	designtracePrintJobOutputs($object, $form, $user);
-	if ((int) $object->status !== Job::STATUS_DRAFT) {
-		designtracePrintJobCost($object, $user);
-	}
+	designtracePrintJobCost($object, $user);	// Drafts too: the planned machine time charge before starting
 }
 
 llxFooter();

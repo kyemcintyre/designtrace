@@ -340,6 +340,7 @@ class Job extends CommonObject
 			"DELETE FROM ".$p."designtrace_jobstep WHERE fk_output IN (SELECT rowid FROM (".$outputs.") as x)",
 			"DELETE FROM ".$p."designtrace_joboutput_dep WHERE fk_output IN (SELECT rowid FROM (".$outputs.") as x)",
 			"DELETE FROM ".$p."designtrace_joboutput WHERE fk_job = ".((int) $this->id),
+			"DELETE FROM ".$p."designtrace_jobdocline WHERE fk_job = ".((int) $this->id),
 		);
 		foreach ($queries as $sql) {
 			if (!$this->db->query($sql)) {

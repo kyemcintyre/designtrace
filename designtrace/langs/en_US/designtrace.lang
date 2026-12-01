@@ -1076,7 +1076,7 @@ JobCostNoMachine = %s min on steps without a machine (not costed)
 JobCostWarranty = Warranty rework: cost only, nothing is billed.
 JobCostNotBilled = Internal or prototype job: cost only.
 JobCostNoRevenue = No order line is made by this job, so there is no margin to show.
-JobRevenue = Order lines and extra billed (excl. tax)
+JobRevenue = Order lines, machine time and extra billed (excl. tax)
 JobCadTime = CAD time on %s: %s (on the design, not added to the job cost)
 JobCostPerUnit = Cost per good unit
 JobActual = Actual
@@ -1148,3 +1148,19 @@ ErrorJobWaitsForOrder = This job was started from a quote: it can be set Ready o
 ErrorJobQuoteNotOpen = Quote %s is not open (draft, validated or signed).
 ErrorJobQuoteLineNeedsQuote = Quote lines are only for a job started from a quote that has no order yet.
 ErrorJobLineNotInQuote = This line is not on the job's quote.
+
+#
+# Production jobs: machine time charged with a service
+#
+DesignTraceBillingService = Service charged (production jobs)
+DesignTraceBillingServiceHelp = The service you charge this machine's time with, priced per hour. Jobs charge the route's planned minutes at its price; the hourly rate stays your cost.
+JobMachineTime = Machine time
+JobChargedHours = Charged (planned)
+JobCharged = Charged
+JobActualCost = Actual cost
+JobMachineLine = Machine time on %s (%s min planned)
+JobAddMachineLines = Add machine time to %s
+JobMachineLinesDone = Machine time: %s line(s) added or updated.
+ErrorJobMachineLinesNoDocument = Machine time lines go on the job's order, or its quote before the order exists.
+ErrorJobMachineLinesNotDraft = %s is no longer a draft: machine time lines can only be added to a draft.
+ErrorJobMachineLinesNone = No step of this job is on a machine with a service and planned minutes.

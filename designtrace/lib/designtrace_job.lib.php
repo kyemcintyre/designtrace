@@ -205,7 +205,7 @@ function designtraceDoJobActions($action, $job, $user)
 	}
 
 	// Bill extra (approve or dismiss an overrun)
-	if (($action === 'approvecharge' || $action === 'dismisscharge') && designtraceDoJobCostActions($action, $job, $user)) {
+	if (in_array($action, array('approvecharge', 'dismisscharge', 'syncmachinelines'), true) && designtraceDoJobCostActions($action, $job, $user)) {
 		header('Location: '.$self);
 		exit;
 	}

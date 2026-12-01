@@ -1043,6 +1043,8 @@ class modDesignTrace extends DolibarrModules
 		// Hourly rate of a machine (Dolibarr resource) for production job costing; the Resource module owns the table
 		if (isModEnabled('resource')) {
 			$extrafields->addExtraField('designtrace_hourly_rate', 'DesignTraceHourlyRate', 'price', 103, '24,8', 'resource', 0, 0, '', '', 1, '', '1', 'DesignTraceHourlyRateHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
+			// Service its time is charged with (priced per hour); the hourly rate above stays the cost
+			$extrafields->addExtraField('designtrace_billing_service', 'DesignTraceBillingService', 'sellist', 104, '', 'resource', 0, 0, '', array('options' => array('product:ref|label:rowid::(fk_product_type:=:1)' => null)), 1, '', '1', 'DesignTraceBillingServiceHelp', '', '', 'designtrace@designtrace', 'isModEnabled("designtrace")');
 		}
 
 		// Create extrafields during init
