@@ -112,7 +112,7 @@ if ($action == 'edit' || $action == 'update') {
 	if (!$object->canEdit()) {
 		$action = '';
 	}
-	foreach (array('job_type', 'fk_commande', 'fk_ticket', 'fk_soc') as $key) {
+	foreach (array('job_type', 'fk_commande', 'fk_propal', 'fk_ticket', 'fk_soc') as $key) {
 		$object->fields[$key]['noteditable'] = 1;
 	}
 }

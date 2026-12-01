@@ -123,6 +123,7 @@ function designtraceDoJobActions($action, $job, $user)
 		$data = array(
 			'kind' => GETPOSTINT('kind'),
 			'fk_commandedet' => GETPOSTINT('fk_commandedet'),
+			'fk_propaldet' => GETPOSTINT('fk_propaldet'),
 			'fk_product' => GETPOSTINT('fk_product'),
 			'label' => GETPOST('output_label', 'alphanohtml'),
 			'qty' => GETPOST('qty', 'alpha'),
@@ -296,7 +297,12 @@ function designtraceJobButtons($job, $user)
 		$out .= dolGetButtonAction('', $langs->trans('Modify'), 'default', $self.'&action=edit'.$tok, '', $r['write']);
 	}
 	if ($status === Job::STATUS_DRAFT) {
-		$out .= dolGetButtonAction('', $langs->trans('JobSetReady'), 'default', $self.'&action=jobready'.$tok, '', $r['write']);
+		if ((int) $job->job_type === Job::TYPE_ORDER && empty($job->fk_commande)) {
+			// Started from a quote: it can only start once the quote has become an order
+			$out .= dolGetButtonAction($langs->trans('ErrorJobWaitsForOrder'), $langs->trans('JobSetReady'), 'default', '#', '', false);
+		} else {
+			$out .= dolGetButtonAction('', $langs->trans('JobSetReady'), 'default', $self.'&action=jobready'.$tok, '', $r['write']);
+		}
 	}
 	if ($status === Job::STATUS_READY) {
 		$out .= dolGetButtonAction('', $langs->trans('JobStart'), 'default', $self.'&action=jobstart'.$tok, '', $r['write'] || $r['attempt']);
@@ -600,9 +606,15 @@ function designtracePrintJobOutputs($job, $form, $user)
 	if ($edit) {
 		$kinds = array(JobOutput::KIND_REVISION => $langs->trans('JobOutputRevision'), JobOutput::KIND_PRODUCT => $langs->trans('JobOutputProduct'));
 		$lines = array();
-		if ((int) $job->job_type === Job::TYPE_ORDER && !empty($job->fk_commande)) {
-			$kinds = array(JobOutput::KIND_ORDER_LINE => $langs->trans('JobOutputOrderLine')) + $kinds;
-			$resql = $db->query("SELECT d.rowid, d.qty, d.description, p.ref FROM ".$db->prefix()."commandedet as d LEFT JOIN ".$db->prefix()."product as p ON p.rowid = d.fk_product WHERE d.fk_commande = ".((int) $job->fk_commande)." AND d.special_code = 0 AND d.product_type IN (0, 1) ORDER BY d.rang");
+		$linefield = '';
+		if ((int) $job->job_type === Job::TYPE_ORDER && (!empty($job->fk_commande) || !empty($job->fk_propal))) {
+			// Lines of the order, or of the quote while the job waits for its order
+			$onQuote = empty($job->fk_commande);
+			$linefield = ($onQuote ? 'fk_propaldet' : 'fk_commandedet');
+			$kinds = ($onQuote ? array(JobOutput::KIND_QUOTE_LINE => $langs->trans('JobOutputQuoteLine')) : array(JobOutput::KIND_ORDER_LINE => $langs->trans('JobOutputOrderLine'))) + $kinds;
+			$table = ($onQuote ? 'propaldet' : 'commandedet');
+			$fk = ($onQuote ? 'fk_propal = '.((int) $job->fk_propal) : 'fk_commande = '.((int) $job->fk_commande));
+			$resql = $db->query("SELECT d.rowid, d.qty, d.description, p.ref FROM ".$db->prefix().$table." as d LEFT JOIN ".$db->prefix()."product as p ON p.rowid = d.fk_product WHERE d.".$fk." AND d.special_code = 0 AND d.product_type IN (0, 1) ORDER BY d.rang");
 			while ($resql && ($obj = $db->fetch_object($resql))) {
 				$lines[(int) $obj->rowid] = trim(($obj->ref ? $obj->ref.' ' : '').dol_trunc(dol_string_nohtmltag((string) $obj->description), 60)).' × '.price2num($obj->qty);
 			}
@@ -612,7 +624,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 		print '<table class="border centpercent">';
 		print '<tr><td class="titlefield">'.$langs->trans('JobOutputKind').'</td><td>'.$form->selectarray('kind', $kinds, array_key_first($kinds), 0, 0, 0, '', 0, 0, 0, '', 'minwidth200').'</td></tr>';
 		if ($lines) {
-			print '<tr><td>'.$langs->trans('OrderLine').'</td><td>'.$form->selectarray('fk_commandedet', $lines, '', 1, 0, 0, '', 0, 0, 0, '', 'minwidth300').'</td></tr>';
+			print '<tr><td>'.$langs->trans($linefield === 'fk_propaldet' ? 'JobQuoteLine' : 'OrderLine').'</td><td>'.$form->selectarray($linefield, $lines, '', 1, 0, 0, '', 0, 0, 0, '', 'minwidth300').'</td></tr>';
 		}
 		print '<tr><td>'.$form->textwithpicto($langs->trans('ComponentRevision'), $langs->trans('JobRevisionRefHelp')).'</td><td><input type="text" class="flat minwidth200" name="revision_ref" placeholder="PRT-0001-A"></td></tr>';
 		print '<tr><td>'.$langs->trans('Product').'</td><td>'.$form->select_produits(0, 'fk_product', '', 0, 0, -1, 2, '', 0, array(), 0, '1', 0, 'minwidth300', 1).'</td></tr>';

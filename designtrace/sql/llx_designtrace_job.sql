@@ -23,6 +23,7 @@ CREATE TABLE llx_designtrace_job(
 	fk_soc integer,
 	fk_project integer,
 	fk_commande integer,
+	fk_propal integer,						-- quote a job was started from, before its order exists
 	fk_ticket integer,
 	billable smallint DEFAULT 1 NOT NULL,		-- rework: 1 billable, 0 warranty
 	stock_in smallint DEFAULT 0 NOT NULL,		-- put finished outputs into stock on completion

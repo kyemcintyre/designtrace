@@ -18,3 +18,7 @@ ALTER TABLE llx_designtrace_job ADD INDEX idx_designtrace_job_status (status);
 ALTER TABLE llx_designtrace_job ADD INDEX idx_designtrace_job_fk_soc (fk_soc);
 ALTER TABLE llx_designtrace_job ADD INDEX idx_designtrace_job_fk_commande (fk_commande);
 ALTER TABLE llx_designtrace_job ADD INDEX idx_designtrace_job_fk_ticket (fk_ticket);
+
+-- Jobs started from a quote, for databases created before it
+ALTER TABLE llx_designtrace_job ADD COLUMN fk_propal integer;
+ALTER TABLE llx_designtrace_job ADD INDEX idx_designtrace_job_fk_propal (fk_propal);

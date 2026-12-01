@@ -522,6 +522,14 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good). No attempt on a done or skipped step;
   `recordAttempt()` locks the step row (`FOR UPDATE`) while it takes the next attempt number. Stock-in movement labels
   keep the real output name (`getOutputLabel(..., false)`).
+- Jobs from a quote (`class/jobquote.class.php` `DesignTraceJobQuote`): an order job with `fk_propal` and no order yet;
+  outputs of kind 4 quote line (`joboutput.fk_propaldet`). It stays a draft: `setReady()` refuses an order job without
+  a validated order (button disabled with the reason). On `ORDER_CREATE` from the quote (trigger, never blocks the
+  order) `moveToOrder()` sets `fk_commande` and turns quote-line outputs into order-line outputs (`matchLines()`: by
+  position when both have as many lines, as Dolibarr copies them, else by product and qty; unmatched ones become product
+  outputs with their label, in `$warnings`). `fk_propal` is kept. Copy and reorder source work on quote jobs too
+  (`copyOutputs()` matches quote lines; `findReorderSource()` follows a reorder quote back to the original order's job).
+  Quote and order cards list their jobs (`designtraceDocumentJobRows()`). Tests: `JobQuoteTest`.
 - Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
 - Confidential designs: `Job::isRevisionHidden()` (Design::userCanSee via revision → component → design);
   `getOutputLabel($output, $forUser)` shows "Confidential part" to users who cannot see the design (null = the current
@@ -533,8 +541,8 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `lib/designtrace_job.lib.php` (`designtracePrintJobOutputs()`: outputs with progress and dependencies, route, planned
   materials, attempts, add forms; machines through the Resource module when enabled; revisions entered by ref). Left menu
   Production jobs. Tests: `JobTest` (class), `JobCardTest` (blocks).
-- Created by hand (1c): "Production job" on validated/in-progress order cards and "Rework job" on ticket cards (hook
-  `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
+- Created by hand (1c): "Production job" on validated/in-progress order cards, on draft/validated/signed quote cards,
+  and "Rework job" on ticket cards (hook `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
   prototype before; `Job::$create_from_revision` adds it as the first output, the job is deleted by hand if that fails).
 - Stock (phase 2, `class/jobstock.class.php` `DesignTraceJobStock`, table `llx_designtrace_jobconsumption`):
   `recordAttempt()` plans first (`planAttempt()`: nothing written when it cannot post) then posts each planned material

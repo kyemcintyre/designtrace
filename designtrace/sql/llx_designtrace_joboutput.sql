@@ -20,6 +20,7 @@ CREATE TABLE llx_designtrace_joboutput(
 	position integer DEFAULT 0 NOT NULL,
 	kind smallint NOT NULL,					-- 1 order line, 2 revision, 3 product
 	fk_commandedet integer,
+	fk_propaldet integer,					-- quote line, until the quote becomes an order
 	fk_revision integer,
 	fk_product integer,
 	label varchar(255),

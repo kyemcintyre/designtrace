@@ -236,3 +236,40 @@ function designtraceQuoteJobCostRows($db, $object, $user)
 	}
 	return '<tr><td>'.$langs->trans('JobLastCost').'</td><td><ul class="nomarginbottom nomargintop paddingleft">'.$out.'</ul></td></tr>';
 }
+
+/**
+ * Row for a quote or order card: its production jobs with their status (a quote's drafts wait for the order)
+ *
+ * @param	DoliDB			$db			Database handler
+ * @param	CommonObject	$object		Quote or order
+ * @param	User			$user		User
+ * @return	string						HTML row ('' when none)
+ */
+function designtraceDocumentJobRows($db, $object, $user)
+{
+	global $langs;
+	if (!$user->hasRight('designtrace', 'job', 'read') || empty($object->id) || !in_array($object->element, array('propal', 'commande'), true)) {
+		return '';
+	}
+	$field = ($object->element === 'propal' ? 'fk_propal' : 'fk_commande');
+	$sql = "SELECT rowid FROM ".$db->prefix()."designtrace_job WHERE ".$field." = ".((int) $object->id);
+	$sql .= " AND entity IN (".getEntity('job').") ORDER BY rowid ASC";
+	$resql = $db->query($sql);
+	$out = array();
+	while ($resql && ($obj = $db->fetch_object($resql))) {
+		$job = new Job($db);
+		if ($job->fetch((int) $obj->rowid) > 0) {
+			$text = $job->getNomUrl(1).' '.$job->getLibStatut(5);
+			if ($object->element === 'propal' && !empty($job->fk_commande)) {
+				$text .= ' <span class="opacitymedium">'.$langs->trans('JobMovedToOrder').'</span>';
+			}
+			$out[] = $text;
+		}
+	}
+	if (!$out) {
+		return '';
+	}
+	$langs->load('designtrace@designtrace');
+	return '<tr><td>'.$langs->trans('JobsProduction').'</td><td>'.implode('<br>', $out).'</td></tr>';
+}
+
