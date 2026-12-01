@@ -244,6 +244,7 @@ class JobCostTest extends DesignTraceTestCase
 		$service->type = Product::TYPE_SERVICE;
 		$service->price = 40;
 		$service->price_base_type = 'HT';
+		$service->status = 1;
 		$this->assertOk($service->create($this->user), $service, 'Create service');
 		$machine = $this->newMachine(12);
 		$this->db->query("UPDATE ".$this->db->prefix()."resource_extrafields SET ".DesignTraceJobCost::SERVICE_FIELD." = ".((int) $service->id)." WHERE fk_object = ".$machine);
