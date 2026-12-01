@@ -522,6 +522,17 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `JobAttempt::FAILURE_REASONS`, required unless success; failed = 0 good). No attempt on a done or skipped step;
   `recordAttempt()` locks the step row (`FOR UPDATE`) while it takes the next attempt number. Stock-in movement labels
   keep the real output name (`getOutputLabel(..., false)`).
+- Jobs from a quote (`class/jobquote.class.php` `DesignTraceJobQuote`): an order job with `fk_propal` and no order yet;
+  outputs of kind 4 quote line (`joboutput.fk_propaldet`). It stays a draft: `setReady()` refuses an order job without
+  a validated order (button disabled with the reason). On `ORDER_CREATE` from the quote (trigger, never blocks the
+  order) `moveToOrder()` sets `fk_commande` and turns quote-line outputs into order-line outputs (`matchLines()`: by
+  position when both have as many lines, as Dolibarr copies them, else by product and qty; unmatched ones become product
+  outputs with their label, in `$warnings`). An order not made from the quote (same customer, draft/validated/in
+  progress) is attached by hand: "Attach an order" on the job card (`attachOrder()`, `fetchAttachableOrders()`; lines matched by
+  product and qty only, never by position). Both go
+  through `moveJob()`, which undoes its output changes by hand if anything fails. `fk_propal` is kept. Copy and reorder source work on quote jobs too
+  (`copyOutputs()` matches quote lines; `findReorderSource()` follows a reorder quote back to the original order's job).
+  Quote and order cards list their jobs (`designtraceDocumentJobRows()`). Tests: `JobQuoteTest`.
 - Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
 - Confidential designs: `Job::isRevisionHidden()` (Design::userCanSee via revision → component → design);
   `getOutputLabel($output, $forUser)` shows "Confidential part" to users who cannot see the design (null = the current
@@ -533,8 +544,8 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `lib/designtrace_job.lib.php` (`designtracePrintJobOutputs()`: outputs with progress and dependencies, route, planned
   materials, attempts, add forms; machines through the Resource module when enabled; revisions entered by ref). Left menu
   Production jobs. Tests: `JobTest` (class), `JobCardTest` (blocks).
-- Created by hand (1c): "Production job" on validated/in-progress order cards and "Rework job" on ticket cards (hook
-  `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
+- Created by hand (1c): "Production job" on validated/in-progress order cards, on draft/validated/signed quote cards,
+  and "Rework job" on ticket cards (hook `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
   prototype before; `Job::$create_from_revision` adds it as the first output, the job is deleted by hand if that fails).
 - Stock (phase 2, `class/jobstock.class.php` `DesignTraceJobStock`, table `llx_designtrace_jobconsumption`):
   `recordAttempt()` plans first (`planAttempt()`: nothing written when it cannot post) then posts each planned material
@@ -583,7 +594,16 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   when Resource was turned on after DesignTrace. `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
   overrun, price editable: product sale price else PMP, machine rate per hour) adds a line to the draft invoice an earlier
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
-  Block on the job card (not drafts). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
+  Block on the job card (drafts too). **Machine time charged with a service**: Resource extrafield
+  `designtrace_billing_service` (a service product, its price per hour; created on activation) makes the machine's
+  charge planned minutes × max(1, runs not failed) × that price for the job's customer (`getMachineCharges()`,
+  `applyCustomerPrices()`: `Product::getSellPrice()`), while its hourly rate stays the cost; revenue counts it only once
+  its line is on the order (that line as it stands); bill extra on that machine uses the service.
+  "Add machine time to <ref>" (`syncMachineLines()`, job write + quote/order create, draft documents only) adds a
+  service line per machine to the job's order, else its quote, updates its hours and text, and deletes the lines of
+  machines no longer charged (step moved, skipped, plan or service removed); lines are mapped in
+  `llx_designtrace_jobdocline` and follow the job from the quote to the order (`moveMachineLines()`, only onto an order
+  line of the same service). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
   Done/Closed job with good parts of it). Tests: `JobCostTest`.
 - Machine queue (phase 6, `machine_queue.php`, `class/jobqueue.class.php` `DesignTraceJobQueue`,
   `lib/designtrace_jobqueue.lib.php`, `js/machinequeue.js`, `css/machinequeue.css`, column `jobstep.queue_position`):

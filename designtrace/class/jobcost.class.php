@@ -37,8 +37,11 @@ class DesignTraceJobCost
 	const CHARGE_APPROVED = 1;
 	const CHARGE_DISMISSED = 2;
 
-	/** Extrafield of Dolibarr resources holding the machine's hourly rate */
+	/** Extrafield of Dolibarr resources holding the machine's hourly rate (what an hour costs you) */
 	const RATE_FIELD = 'designtrace_hourly_rate';
+
+	/** Extrafield of Dolibarr resources holding the service you charge machine time with (priced per hour) */
+	const SERVICE_FIELD = 'designtrace_billing_service';
 
 	/** @var string Last error */
 	public static $error = '';
@@ -87,6 +90,106 @@ class DesignTraceJobCost
 		$extrafields = new ExtraFields($db);
 		$extrafields->fetch_name_optionals_label('resource');
 		return empty($extrafields->attributes['resource']['label'][self::RATE_FIELD]);
+	}
+
+	/**
+	 * Service each machine's time is charged with (resource extrafield designtrace_billing_service)
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @param	int[]	$ids	Resource ids
+	 * @return	array<int,array{id:int,ref:string,label:string,price:float}>	Machines with a service only
+	 */
+	public static function getMachineServices($db, $ids)
+	{
+		$ids = array_values(array_filter(array_map('intval', $ids)));
+		$services = array();
+		if (!$ids || !isModEnabled('resource')) {
+			return $services;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/core/class/extrafields.class.php';
+		$extrafields = new ExtraFields($db);
+		$extrafields->fetch_name_optionals_label('resource');
+		if (empty($extrafields->attributes['resource']['label'][self::SERVICE_FIELD])) {
+			return $services;
+		}
+		$sql = "SELECT e.fk_object, p.rowid, p.ref, p.label, p.price FROM ".$db->prefix()."resource_extrafields as e";
+		$sql .= " INNER JOIN ".$db->prefix()."product as p ON p.rowid = e.".self::SERVICE_FIELD;
+		$sql .= " WHERE e.fk_object IN (".$db->sanitize(implode(',', $ids)).")";
+		$resql = $db->query($sql);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$services[(int) $obj->fk_object] = array('id' => (int) $obj->rowid, 'ref' => (string) $obj->ref, 'label' => (string) $obj->label, 'price' => (float) $obj->price);
+		}
+		return $services;
+	}
+
+	/**
+	 * Price per hour of each machine's service for a customer: Dolibarr's sale price for that customer (price levels,
+	 * customer prices), else the service's base price
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	array<int,array{id:int,ref:string,label:string,price:float}>	$services	getMachineServices()
+	 * @param	int		$socid		Customer, 0 for the base price
+	 * @return	array<int,array{id:int,ref:string,label:string,price:float}>
+	 */
+	public static function applyCustomerPrices($db, $services, $socid)
+	{
+		global $mysoc;
+		if ((int) $socid <= 0 || !$services) {
+			return $services;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
+		require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
+		$soc = new Societe($db);
+		if ($soc->fetch((int) $socid) <= 0) {
+			return $services;
+		}
+		$prices = array();
+		foreach ($services as $rid => $service) {
+			if (!isset($prices[$service['id']])) {
+				$product = new Product($db);
+				$prices[$service['id']] = $service['price'];
+				if ($product->fetch($service['id']) > 0) {
+					$sell = $product->getSellPrice($mysoc, $soc);
+					if (is_array($sell) && isset($sell['pu_ht'])) {
+						$prices[$service['id']] = (float) $sell['pu_ht'];
+					}
+				}
+			}
+			$services[$rid]['price'] = $prices[$service['id']];
+		}
+		return $services;
+	}
+
+	/**
+	 * Machine time charged to the customer: the route's planned minutes (× runs once more than one good run was needed)
+	 * at the price per hour of each machine's service. Machines without a service are not charged this way.
+	 *
+	 * @param	Job		$job	Job
+	 * @return	array<int,array{minutes:int,hours:float,service:array{id:int,ref:string,label:string,price:float},amount:float}>
+	 */
+	public static function getMachineCharges($job)
+	{
+		$db = $job->db;
+		$p = $db->prefix();
+		$sql = "SELECT s.fk_resource, s.planned_minutes,";
+		$sql .= " (SELECT COUNT(a.rowid) FROM ".$p."designtrace_jobattempt as a WHERE a.fk_step = s.rowid AND a.result <> ".JobAttempt::RESULT_FAILED.") as runs_ok";
+		$sql .= " FROM ".$p."designtrace_jobstep as s INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output";
+		$sql .= " WHERE o.fk_job = ".((int) $job->id)." AND s.fk_resource > 0 AND s.planned_minutes > 0 AND s.status <> ".JobStep::STATUS_SKIPPED;
+		$minutes = array();
+		$resql = $db->query($sql);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$minutes[(int) $obj->fk_resource] = ($minutes[(int) $obj->fk_resource] ?? 0) + (int) $obj->planned_minutes * max(1, (int) $obj->runs_ok);
+		}
+		$services = self::applyCustomerPrices($db, self::getMachineServices($db, array_keys($minutes)), (int) $job->fk_soc);
+		$charges = array();
+		foreach ($minutes as $rid => $min) {
+			if (!isset($services[$rid])) {
+				continue;
+			}
+			$hours = round($min / 60, 2);
+			$charges[$rid] = array('minutes' => $min, 'hours' => $hours, 'service' => $services[$rid], 'amount' => $hours * $services[$rid]['price']);
+		}
+		return $charges;
 	}
 
 	/**
@@ -206,6 +309,17 @@ class DesignTraceJobCost
 		if ($billed > 0) {
 			$revenue = ($revenue ?? 0.0) + $billed;
 		}
+		// Machine time counts once its line is on the order ("Add machine time"), as that line stands (staff may have
+		// changed its price or discount); a planned charge that was never put on the order is not revenue
+		if ((int) $job->fk_commande > 0) {
+			$sql = "SELECT SUM(d.total_ht) as total, COUNT(d.rowid) as nb FROM ".$p."designtrace_jobdocline as l INNER JOIN ".$p."commandedet as d ON d.rowid = l.fk_line";
+			$sql .= " WHERE l.fk_job = ".((int) $job->id)." AND l.element = 'commande' AND d.fk_commande = ".((int) $job->fk_commande);
+			$resql = $db->query($sql);
+			$obj = ($resql ? $db->fetch_object($resql) : null);
+			if ($obj && (int) $obj->nb > 0) {
+				$revenue = ($revenue ?? 0.0) + (float) $obj->total;
+			}
+		}
 		return $revenue;
 	}
 
@@ -280,6 +394,140 @@ class DesignTraceJobCost
 		}
 		$units = self::getUnitCosts($job);
 		return array('job_id' => (int) $job->id, 'job_ref' => (string) $job->ref, 'unit_cost' => (float) ($units[(int) $obj->rowid] ?? 0.0), 'qty_good' => (float) $obj->qty_good, 'date' => (int) $job->date_done);
+	}
+
+	/**
+	 * Put the job's machine time on its quote or order (draft only): one line per machine with a service, its planned
+	 * hours (getMachineCharges()) at the service's price. Lines added before are updated (quantity), not added again.
+	 *
+	 * @param	User	$user	User (job write, and create on the quote or order)
+	 * @param	Job		$job	Order job, on its order or, before the order exists, its quote
+	 * @return	int				Lines added or updated, <0 if KO (self::$error)
+	 */
+	public static function syncMachineLines(User $user, $job)
+	{
+		global $langs, $mysoc;
+		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
+		self::$error = '';
+		$db = $job->db;
+		if ((int) $job->job_type !== Job::TYPE_ORDER || ((int) $job->fk_commande <= 0 && (int) $job->fk_propal <= 0)) {
+			return self::fail($langs->trans('ErrorJobMachineLinesNoDocument'));
+		}
+		if ((int) $job->fk_commande > 0) {
+			require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
+			$doc = new Commande($db);
+			$docid = (int) $job->fk_commande;
+			$right = $user->hasRight('commande', 'creer');
+		} else {
+			require_once DOL_DOCUMENT_ROOT.'/comm/propal/class/propal.class.php';
+			$doc = new Propal($db);
+			$docid = (int) $job->fk_propal;
+			$right = $user->hasRight('propal', 'creer');
+		}
+		if (!$user->hasRight('designtrace', 'job', 'write') || !$right) {
+			return self::fail($langs->trans('NotEnoughPermissions'));
+		}
+		if ($doc->fetch($docid) <= 0) {
+			return self::fail($langs->trans('ErrorRecordNotFound'));
+		}
+		if ((int) $doc->status !== 0) {
+			return self::fail($langs->trans('ErrorJobMachineLinesNotDraft', $doc->ref));
+		}
+		$charges = self::getMachineCharges($job);
+		$element = $doc->element;
+		$table = ($element === 'propal' ? 'propaldet' : 'commandedet');
+		$fk = ($element === 'propal' ? 'fk_propal' : 'fk_commande');
+		// Lines this job already put on the document, per machine
+		$existing = array();
+		$sql = "SELECT l.rowid, l.fk_line, l.fk_resource FROM ".$db->prefix()."designtrace_jobdocline as l INNER JOIN ".$db->prefix().$table." as d ON d.rowid = l.fk_line AND d.".$fk." = ".$docid;
+		$sql .= " WHERE l.fk_job = ".((int) $job->id)." AND l.element = '".$db->escape($element)."'";
+		$resql = $db->query($sql);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$existing[(int) $obj->fk_resource] = array('map' => (int) $obj->rowid, 'line' => (int) $obj->fk_line);
+		}
+		if (!$charges && !$existing) {
+			return self::fail($langs->trans('ErrorJobMachineLinesNone'));
+		}
+		require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
+		$soc = new Societe($db);
+		$soc->fetch((int) $doc->socid);
+		$done = 0;
+		$db->begin();
+		// A machine no longer charged (step moved to another machine, skipped, plan or service removed): its line goes
+		foreach (array_diff_key($existing, $charges) as $row) {
+			$result = ($element === 'propal' ? $doc->deleteLine($row['line']) : $doc->deleteLine($user, $row['line']));
+			if ($result <= 0 || !$db->query("DELETE FROM ".$db->prefix()."designtrace_jobdocline WHERE rowid = ".((int) $row['map']))) {
+				$db->rollback();
+				return self::fail($doc->error ?: ($db->lasterror() ?: $langs->trans('Error')));
+			}
+			$done++;
+		}
+		foreach ($charges as $rid => $charge) {
+			$desc = $langs->transnoentities('JobMachineLine', self::machineRef($db, $rid), $charge['minutes']);
+			$lineid = (int) ($existing[$rid]['line'] ?? 0);
+			if ($lineid > 0) {
+				// Keep the line's price, discount and tax (staff may have changed them): the hours and text follow the plan
+				$resql = $db->query("SELECT subprice, remise_percent, tva_tx, vat_src_code FROM ".$db->prefix().$table." WHERE rowid = ".$lineid);
+				$line = ($resql ? $db->fetch_object($resql) : null);
+				$vat = (string) $line->tva_tx.((string) $line->vat_src_code !== '' ? ' ('.$line->vat_src_code.')' : '');
+				if ($element === 'propal') {
+					$result = $doc->updateline($lineid, (float) $line->subprice, $charge['hours'], (float) $line->remise_percent, $vat, 0, 0, $desc, 'HT', 0, 0, 0, 0, 0, 0, '', 1);
+				} else {
+					$result = $doc->updateline($lineid, $desc, (float) $line->subprice, $charge['hours'], (float) $line->remise_percent, $vat, 0, 0, 'HT', 0, '', '', 1);
+				}
+			} else {
+				$vat = get_default_tva($mysoc, $soc, (int) $charge['service']['id']);
+				if ($element === 'propal') {
+					$result = $doc->addline($desc, $charge['service']['price'], $charge['hours'], $vat, 0, 0, (int) $charge['service']['id'], 0, 'HT', 0, 0, 1);
+				} else {
+					$result = $doc->addline($desc, $charge['service']['price'], $charge['hours'], $vat, 0, 0, (int) $charge['service']['id'], 0, 0, 0, 'HT', 0, '', '', 1);
+				}
+				if ($result > 0 && !$db->query("INSERT INTO ".$db->prefix()."designtrace_jobdocline (fk_job, element, fk_line, fk_resource) VALUES (".((int) $job->id).", '".$db->escape($element)."', ".((int) $result).", ".((int) $rid).")")) {
+					$result = -1;
+				}
+			}
+			if ($result <= 0) {
+				$db->rollback();
+				return self::fail($doc->error ?: ($db->lasterror() ?: $langs->trans('Error')));
+			}
+			$done++;
+		}
+		$db->commit();
+		return $done;
+	}
+
+	/**
+	 * Machine time lines of a quote follow the job to the order made from it
+	 *
+	 * @param	DoliDB				$db			Database handler
+	 * @param	int					$jobid		Job
+	 * @param	array<int,int>		$map		Quote line => order line (DesignTraceJobQuote::matchLines())
+	 * @return	void
+	 */
+	public static function moveMachineLines($db, $jobid, $map)
+	{
+		$sql = "SELECT l.rowid, l.fk_line, d.fk_product FROM ".$db->prefix()."designtrace_jobdocline as l";
+		$sql .= " LEFT JOIN ".$db->prefix()."propaldet as d ON d.rowid = l.fk_line WHERE l.fk_job = ".((int) $jobid)." AND l.element = 'propal'";
+		$resql = $db->query($sql);
+		$rows = array();
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$rows[] = $obj;
+		}
+		$products = array();
+		$resql = ($map ? $db->query("SELECT rowid, fk_product FROM ".$db->prefix()."commandedet WHERE rowid IN (".$db->sanitize(implode(',', array_map('intval', $map))).")") : false);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$products[(int) $obj->rowid] = (int) $obj->fk_product;
+		}
+		foreach ($rows as $row) {
+			$line = (int) ($map[(int) $row->fk_line] ?? 0);
+			// Only onto a line of the same service: never take over another order line
+			if ($line > 0 && ($products[$line] ?? -1) !== (int) $row->fk_product) {
+				$line = 0;
+			}
+			$db->query($line > 0
+				? "UPDATE ".$db->prefix()."designtrace_jobdocline SET element = 'commande', fk_line = ".$line." WHERE rowid = ".((int) $row->rowid)
+				: "DELETE FROM ".$db->prefix()."designtrace_jobdocline WHERE rowid = ".((int) $row->rowid));
+		}
 	}
 
 	/*
@@ -362,14 +610,16 @@ class DesignTraceJobCost
 		// Machine time
 		$machines = self::fetchMachineTime($job)['resources'];
 		$rates = self::getMachineRates($db, array_keys($machines));
+		$services = self::applyCustomerPrices($db, self::getMachineServices($db, array_keys($machines)), (int) $job->fk_soc);
 		foreach ($machines as $rid => $row) {
 			$key = self::chargeKey(self::KIND_MACHINE, $rid);
 			$over = $row['minutes'] - $row['planned'] - (int) ($decided[$key] ?? 0);
 			if ($over <= 0) {
 				continue;
 			}
-			$suggestions[$key] = array('key' => $key, 'kind' => self::KIND_MACHINE, 'fk_product' => 0, 'fk_resource' => $rid, 'qty' => (float) $over,
-				'planned' => (float) $row['planned'], 'actual' => (float) $row['minutes'], 'unit_price' => ($rates[$rid] ?? 0.0),
+			// Charged with the machine's service when it has one (its price per hour), else at the hourly rate
+			$suggestions[$key] = array('key' => $key, 'kind' => self::KIND_MACHINE, 'fk_product' => (int) ($services[$rid]['id'] ?? 0), 'fk_resource' => $rid, 'qty' => (float) $over,
+				'planned' => (float) $row['planned'], 'actual' => (float) $row['minutes'], 'unit_price' => (isset($services[$rid]) ? $services[$rid]['price'] : ($rates[$rid] ?? 0.0)),
 				'label' => $langs->trans('JobChargeMachine', $job->ref, self::machineRef($db, $rid), $over));
 		}
 		return $suggestions;
@@ -453,8 +703,8 @@ class DesignTraceJobCost
 		$isMachine = ((int) $suggestion['kind'] === self::KIND_MACHINE);
 		$lineqty = ($isMachine ? round($qty / 60, 2) : $qty);
 		$desc = ($isMachine ? $langs->transnoentities('JobChargeMachine', $job->ref, self::machineRef($job->db, (int) $suggestion['fk_resource']), (int) round($qty)) : $langs->transnoentities('JobChargeMaterialLine', $job->ref));
-		$vat = get_default_tva($mysoc, $soc, $isMachine ? 0 : (int) $suggestion['fk_product']);
-		$lineid = $invoice->addline($desc, (float) $price, $lineqty, $vat, 0, 0, $isMachine ? 0 : (int) $suggestion['fk_product'], 0, '', '', 0, 0, 0, 'HT', 0, $isMachine ? 1 : 0);
+		$vat = get_default_tva($mysoc, $soc, (int) $suggestion['fk_product']);
+		$lineid = $invoice->addline($desc, (float) $price, $lineqty, $vat, 0, 0, (int) $suggestion['fk_product'], 0, '', '', 0, 0, 0, 'HT', 0, $isMachine ? 1 : 0);
 		if ($lineid <= 0) {
 			$job->db->rollback();
 			return self::fail($invoice->error ?: implode(', ', $invoice->errors));

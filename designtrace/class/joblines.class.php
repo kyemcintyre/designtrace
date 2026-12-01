@@ -131,6 +131,7 @@ class JobOutput extends DesignTraceJobPart
 	const KIND_ORDER_LINE = 1;	// A line of the job's customer order
 	const KIND_REVISION = 2;	// A revision and a quantity (internal and prototype jobs)
 	const KIND_PRODUCT = 3;		// A plain product or a label, e.g. a customer's own STL (no design record)
+	const KIND_QUOTE_LINE = 4;	// A line of the job's quote, until the quote becomes an order (then an order line)
 
 	/** @var array<string,array<string,mixed>> */
 	public $fields = array(
@@ -139,6 +140,7 @@ class JobOutput extends DesignTraceJobPart
 		"position" => array("type" => "integer", "label" => "Position", "enabled" => "1", 'position' => 20, 'notnull' => 1, "visible" => "0", "default" => "0"),
 		"kind" => array("type" => "integer", "label" => "JobOutputKind", "enabled" => "1", 'position' => 30, 'notnull' => 1, "visible" => "1"),
 		"fk_commandedet" => array("type" => "integer", "label" => "OrderLine", "enabled" => "1", 'position' => 40, 'notnull' => 0, "visible" => "1"),
+		"fk_propaldet" => array("type" => "integer", "label" => "JobQuoteLine", "enabled" => "1", 'position' => 41, 'notnull' => 0, "visible" => "0"),
 		"fk_revision" => array("type" => "integer", "label" => "ComponentRevision", "enabled" => "1", 'position' => 50, 'notnull' => 0, "visible" => "1"),
 		"fk_product" => array("type" => "integer", "label" => "Product", "enabled" => "1", 'position' => 60, 'notnull' => 0, "visible" => "1"),
 		"label" => array("type" => "varchar(255)", "label" => "Label", "enabled" => "1", 'position' => 70, 'notnull' => 0, "visible" => "1"),
@@ -156,6 +158,7 @@ class JobOutput extends DesignTraceJobPart
 	public $position;
 	public $kind;
 	public $fk_commandedet;
+	public $fk_propaldet;
 	public $fk_revision;
 	public $fk_product;
 	public $label;

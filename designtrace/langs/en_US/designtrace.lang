@@ -1076,7 +1076,7 @@ JobCostNoMachine = %s min on steps without a machine (not costed)
 JobCostWarranty = Warranty rework: cost only, nothing is billed.
 JobCostNotBilled = Internal or prototype job: cost only.
 JobCostNoRevenue = No order line is made by this job, so there is no margin to show.
-JobRevenue = Order lines and extra billed (excl. tax)
+JobRevenue = Order lines (machine time once added to the order) and extra billed (excl. tax)
 JobCadTime = CAD time on %s: %s (on the design, not added to the job cost)
 JobCostPerUnit = Cost per good unit
 JobActual = Actual
@@ -1132,3 +1132,40 @@ JobConfidentialPart = Confidential part
 ErrorJobConfidentialRevision = This revision belongs to a confidential design you cannot see.
 JobRateFieldMissing = Machines have no hourly rate field yet: DesignTrace was turned on before the Resource module. Switch DesignTrace off and on again (Setup > Modules) to add it.
 ErrorJobStepFinished = %s is already finished or skipped: set it back to To do to record another attempt.
+
+#
+# Production jobs started from a quote
+#
+JobQuote = Quote
+JobQuoteHelp = Quote the job was started from. It stays a draft until an order is made from the quote, then moves to that order.
+JobQuoteLine = Quote line
+JobOutputQuoteLine = Quote line
+JobCreateFromQuote = Production job
+JobCreateFromQuoteHelp = Prepare the job now (outputs, route, materials). It can be set Ready once an order is made from this quote.
+JobsProduction = Production jobs
+JobMovedToOrder = (now on the order)
+ErrorJobWaitsForOrder = This job was started from a quote: it can be set Ready once it has an order (made from the quote, or attached below).
+ErrorJobQuoteNotOpen = Quote %s is not open (draft, validated or signed).
+ErrorJobQuoteLineNeedsQuote = Quote lines are only for a job started from a quote that has no order yet.
+ErrorJobLineNotInQuote = This line is not on the job's quote.
+
+#
+# Production jobs: machine time charged with a service
+#
+DesignTraceBillingService = Service charged (production jobs)
+DesignTraceBillingServiceHelp = The service you charge this machine's time with, priced per hour. Jobs charge the route's planned minutes at its price; the hourly rate stays your cost.
+JobMachineTime = Machine time
+JobChargedHours = Charged (planned)
+JobCharged = To charge
+JobActualCost = Actual cost
+JobMachineLine = Machine time on %s (%s min planned)
+JobAddMachineLines = Add machine time to %s
+JobMachineLinesDone = Machine time: %s line(s) added or updated.
+ErrorJobMachineLinesNoDocument = Machine time lines go on the job's order, or its quote before the order exists.
+ErrorJobMachineLinesNotDraft = %s is no longer a draft: machine time lines can only be added to a draft.
+ErrorJobMachineLinesNone = No step of this job is on a machine with a service and planned minutes.
+JobAttachOrder = Attach an order
+JobAttachOrderHelp = For an order of this customer that was not made from the quote. Quote lines are matched to its lines (in order when both have as many lines, else by product and quantity); unmatched ones become product outputs.
+JobAttachOrderButton = Attach
+ErrorJobNotWaitingForOrder = Only a draft job started from a quote, without an order yet, can be attached to an order.
+JobAttachedToOrder = The job now belongs to the order: it can be set Ready once the order is validated.

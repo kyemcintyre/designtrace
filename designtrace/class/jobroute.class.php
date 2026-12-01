@@ -330,8 +330,19 @@ class DesignTraceJobRoute
 	{
 		global $langs;
 		$lines = array();
+		$linekind = JobOutput::KIND_ORDER_LINE;
+		$linefield = 'fk_commandedet';
+		$sql = '';
 		if ((int) $job->job_type === Job::TYPE_ORDER && (int) $job->fk_commande > 0) {
-			$resql = $job->db->query("SELECT rowid, fk_product FROM ".$job->db->prefix()."commandedet WHERE fk_commande = ".((int) $job->fk_commande)." AND special_code = 0 ORDER BY rang, rowid");
+			$sql = "SELECT rowid, fk_product FROM ".$job->db->prefix()."commandedet WHERE fk_commande = ".((int) $job->fk_commande);
+		} elseif ((int) $job->job_type === Job::TYPE_ORDER && (int) $job->fk_propal > 0) {
+			// A job waiting on its quote: match the quote's lines
+			$linekind = JobOutput::KIND_QUOTE_LINE;
+			$linefield = 'fk_propaldet';
+			$sql = "SELECT rowid, fk_product FROM ".$job->db->prefix()."propaldet WHERE fk_propal = ".((int) $job->fk_propal);
+		}
+		if ($sql !== '') {
+			$resql = $job->db->query($sql." AND special_code = 0 ORDER BY rang, rowid");
 			while ($resql && ($obj = $job->db->fetch_object($resql))) {
 				$lines[] = array('id' => (int) $obj->rowid, 'product' => (int) $obj->fk_product);
 			}
@@ -342,8 +353,8 @@ class DesignTraceJobRoute
 			$data['kind'] = (!empty($o->fk_revision) ? JobOutput::KIND_REVISION : JobOutput::KIND_PRODUCT);
 			foreach ($lines as $i => $line) {
 				if ($line['product'] > 0 && $line['product'] === (int) $o->fk_product) {
-					$data['kind'] = JobOutput::KIND_ORDER_LINE;
-					$data['fk_commandedet'] = $line['id'];
+					$data['kind'] = $linekind;
+					$data[$linefield] = $line['id'];
 					unset($data['qty'], $lines[$i]);
 					break;
 				}
@@ -385,10 +396,20 @@ class DesignTraceJobRoute
 	 */
 	public static function findReorderSource($job)
 	{
-		if ((int) $job->job_type !== Job::TYPE_ORDER || (int) $job->fk_commande <= 0) {
+		if ((int) $job->job_type !== Job::TYPE_ORDER || ((int) $job->fk_commande <= 0 && (int) $job->fk_propal <= 0)) {
 			return 0;
 		}
 		$p = $job->db->prefix();
+		if ((int) $job->fk_commande <= 0) {
+			// A job on a reorder quote: the original order (original order → reorder quote) and its job
+			$sql = "SELECT j.rowid FROM ".$p."element_element as o INNER JOIN ".$p."designtrace_job as j ON j.fk_commande = o.fk_source";
+			$sql .= " WHERE o.sourcetype = 'commande' AND o.targettype = 'propal' AND o.fk_target = ".((int) $job->fk_propal);
+			$sql .= " AND j.status IN (".Job::STATUS_DONE.", ".Job::STATUS_CLOSED.") AND j.rowid <> ".((int) $job->id);
+			$sql .= " AND j.entity IN (".getEntity('job').") ORDER BY j.date_done DESC, j.rowid DESC";
+			$resql = $job->db->query($sql.$job->db->plimit(1));
+			$obj = ($resql ? $job->db->fetch_object($resql) : null);
+			return ($obj ? (int) $obj->rowid : 0);
+		}
 		$sql = "SELECT j.rowid FROM ".$p."element_element as q";
 		$sql .= " INNER JOIN ".$p."element_element as o ON o.targettype = 'propal' AND o.fk_target = q.fk_source AND o.sourcetype = 'commande'";
 		$sql .= " INNER JOIN ".$p."designtrace_job as j ON j.fk_commande = o.fk_source";

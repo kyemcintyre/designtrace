@@ -35,6 +35,15 @@ dol_include_once('/designtrace/class/jobcost.class.php');
 function designtraceDoJobCostActions($action, $job, $user)
 {
 	global $langs;
+	if ($action === 'syncmachinelines') {
+		$result = DesignTraceJobCost::syncMachineLines($user, $job);
+		if ($result > 0) {
+			setEventMessages($langs->trans('JobMachineLinesDone', $result), null, 'mesgs');
+		} else {
+			setEventMessages(DesignTraceJobCost::$error, null, 'errors');
+		}
+		return true;
+	}
 	if ($action === 'approvecharge') {
 		$key = GETPOST('chargekey', 'alphanohtml');
 		$qty = (float) price2num(GETPOST('charge_qty', 'alpha'));
@@ -114,6 +123,35 @@ function designtracePrintJobCost($job, $user)
 		print '<tr class="oddeven"><td colspan="2"><span class="opacitymedium">'.$langs->trans('JobCadTime', dol_escape_htmltag($ref), convertSecondToTime($seconds, 'allhourmin')).'</span></td></tr>';
 	}
 	print '</table></div>';
+
+	// Machine time charged with each machine's service (planned minutes) against what it actually cost
+	$charges = DesignTraceJobCost::getMachineCharges($job);
+	if ($charges && $billable) {
+		print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
+		print '<tr class="liste_titre"><td>'.$langs->trans('JobMachineTime').'</td><td>'.$langs->trans('Service').'</td><td class="right">'.$langs->trans('JobChargedHours').'</td>';
+		print '<td class="right">'.$langs->trans('JobCharged').'</td><td class="right">'.$langs->trans('JobActualCost').'</td><td class="right">'.$langs->trans('Margin').'</td></tr>';
+		foreach ($charges as $rid => $charge) {
+			$actual = (float) ($cost['machines'][$rid]['cost'] ?? 0.0);
+			print '<tr class="oddeven"><td>'.dol_escape_htmltag(DesignTraceJobCost::machineRef($db, (int) $rid)).'</td>';
+			print '<td>'.dol_escape_htmltag($charge['service']['ref']).' <span class="opacitymedium">'.$langs->trans('JobCostRate', $money($charge['service']['price'])).'</span></td>';
+			print '<td class="right">'.price2num($charge['hours']).' h</td><td class="right">'.$money($charge['amount']).'</td>';
+			print '<td class="right">'.$money($actual).' <span class="opacitymedium">('.((int) ($cost['machines'][$rid]['minutes'] ?? 0)).' min)</span></td>';
+			print '<td class="right'.($charge['amount'] - $actual < 0 ? ' error' : '').'">'.$money($charge['amount'] - $actual).'</td></tr>';
+		}
+		print '</table></div>';
+		if ((int) $job->job_type === Job::TYPE_ORDER && $user->hasRight('designtrace', 'job', 'write')) {
+			$docref = designtraceJobMachineDocument($job);
+			print '<div class="right paddingbottom">';
+			if ($docref['draft']) {
+				print '<form method="POST" action="'.dol_buildpath('/designtrace/job_card.php', 1).'?id='.((int) $job->id).'" class="inline-block">';
+				print '<input type="hidden" name="token" value="'.newToken().'"><input type="hidden" name="action" value="syncmachinelines">';
+				print '<input type="submit" class="button smallpaddingimp" value="'.dol_escape_htmltag($langs->trans('JobAddMachineLines', $docref['ref'])).'"></form>';
+			} elseif ($docref['ref'] !== '') {
+				print '<span class="opacitymedium">'.$langs->trans('ErrorJobMachineLinesNotDraft', dol_escape_htmltag($docref['ref'])).'</span>';
+			}
+			print '</div>';
+		}
+	}
 
 	// Cost per good unit of each output
 	$units = DesignTraceJobCost::getUnitCosts($job);
@@ -235,4 +273,58 @@ function designtraceQuoteJobCostRows($db, $object, $user)
 		return '';
 	}
 	return '<tr><td>'.$langs->trans('JobLastCost').'</td><td><ul class="nomarginbottom nomargintop paddingleft">'.$out.'</ul></td></tr>';
+}
+
+/**
+ * Row for a quote or order card: its production jobs with their status (a quote's drafts wait for the order)
+ *
+ * @param	DoliDB			$db			Database handler
+ * @param	CommonObject	$object		Quote or order
+ * @param	User			$user		User
+ * @return	string						HTML row ('' when none)
+ */
+function designtraceDocumentJobRows($db, $object, $user)
+{
+	global $langs;
+	if (!$user->hasRight('designtrace', 'job', 'read') || empty($object->id) || !in_array($object->element, array('propal', 'commande'), true)) {
+		return '';
+	}
+	$field = ($object->element === 'propal' ? 'fk_propal' : 'fk_commande');
+	$sql = "SELECT rowid FROM ".$db->prefix()."designtrace_job WHERE ".$field." = ".((int) $object->id);
+	$sql .= " AND entity IN (".getEntity('job').") ORDER BY rowid ASC";
+	$resql = $db->query($sql);
+	$out = array();
+	while ($resql && ($obj = $db->fetch_object($resql))) {
+		$job = new Job($db);
+		if ($job->fetch((int) $obj->rowid) > 0) {
+			$text = $job->getNomUrl(1).' '.$job->getLibStatut(5);
+			if ($object->element === 'propal' && !empty($job->fk_commande)) {
+				$text .= ' <span class="opacitymedium">'.$langs->trans('JobMovedToOrder').'</span>';
+			}
+			$out[] = $text;
+		}
+	}
+	if (!$out) {
+		return '';
+	}
+	$langs->load('designtrace@designtrace');
+	return '<tr><td>'.$langs->trans('JobsProduction').'</td><td>'.implode('<br>', $out).'</td></tr>';
+}
+
+/**
+ * Quote or order a job's machine time lines go to, and whether lines can still be added to it (draft)
+ *
+ * @param	Job		$job	Order job
+ * @return	array{ref:string,draft:bool}
+ */
+function designtraceJobMachineDocument($job)
+{
+	$table = ((int) $job->fk_commande > 0 ? 'commande' : 'propal');
+	$id = ((int) $job->fk_commande > 0 ? (int) $job->fk_commande : (int) $job->fk_propal);
+	if ($id <= 0) {
+		return array('ref' => '', 'draft' => false);
+	}
+	$resql = $job->db->query("SELECT ref, fk_statut FROM ".$job->db->prefix().$table." WHERE rowid = ".$id);
+	$obj = ($resql ? $job->db->fetch_object($resql) : null);
+	return array('ref' => ($obj ? (string) $obj->ref : ''), 'draft' => ($obj && (int) $obj->fk_statut === 0));
 }

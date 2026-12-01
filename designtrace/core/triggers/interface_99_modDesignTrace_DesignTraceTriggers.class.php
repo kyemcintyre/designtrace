@@ -101,6 +101,14 @@ class InterfaceDesignTraceTriggers extends DolibarrTriggers
 					$this->errors[] = $this->error;
 					return -1;
 				}
+				// Production jobs prepared on the quote move to the order (never blocks the order)
+				dol_include_once('/designtrace/class/jobquote.class.php');
+				$moved = DesignTraceJobQuote::moveToOrder($this->db, $user, $quoteid, (int) $object->id);
+				if ($moved < 0) {
+					dol_syslog("Trigger '".$this->name."': jobs of quote ".$quoteid." not moved: ".$this->db->lasterror(), LOG_ERR);
+				} elseif (DesignTraceJobQuote::$warnings) {
+					dol_syslog("Trigger '".$this->name."': quote ".$quoteid." jobs moved with lines unmatched: ".implode('; ', DesignTraceJobQuote::$warnings), LOG_WARNING);
+				}
 			}
 		}
 

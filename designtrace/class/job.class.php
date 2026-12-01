@@ -76,6 +76,7 @@ class Job extends CommonObject
 		"fk_soc" => array("type" => "integer:Societe:societe/class/societe.class.php:1", "label" => "ThirdParty", "picto" => "company", "enabled" => "isModEnabled('societe')", 'position' => 40, 'notnull' => -1, "visible" => "1", "index" => "1", "css" => "maxwidth500 widthcentpercentminusxx", "csslist" => "tdoverflowmax150"),
 		"fk_project" => array("type" => "integer:Project:projet/class/project.class.php:1", "label" => "Project", "picto" => "project", "enabled" => "isModEnabled('project')", 'position' => 45, 'notnull' => -1, "visible" => "-1", "css" => "maxwidth500 widthcentpercentminusxx"),
 		"fk_commande" => array("type" => "integer:Commande:commande/class/commande.class.php", "label" => "JobCustomerOrder", "picto" => "order", "enabled" => "1", 'position' => 50, 'notnull' => -1, "visible" => "1", "index" => "1"),
+		"fk_propal" => array("type" => "integer:Propal:comm/propal/class/propal.class.php", "label" => "JobQuote", "picto" => "propal", "enabled" => "isModEnabled('propal')", 'position' => 52, 'notnull' => -1, "visible" => "1", "index" => "1", "help" => "JobQuoteHelp"),
 		"fk_ticket" => array("type" => "integer:Ticket:ticket/class/ticket.class.php", "label" => "Ticket", "picto" => "ticket", "enabled" => "1", 'position' => 55, 'notnull' => -1, "visible" => "-1"),
 		"billable" => array("type" => "integer", "label" => "JobBillable", "enabled" => "1", 'position' => 60, 'notnull' => 1, "visible" => "-1", "default" => "1", "help" => "JobBillableHelp", "arrayofkeyval" => array("1" => "Yes", "0" => "No")),
 		"stock_in" => array("type" => "integer", "label" => "JobStockIn", "enabled" => "1", 'position' => 65, 'notnull' => 1, "visible" => "-1", "default" => "0", "help" => "JobStockInHelp", "arrayofkeyval" => array("0" => "No", "1" => "Yes")),
@@ -105,6 +106,7 @@ class Job extends CommonObject
 	public $fk_soc;
 	public $fk_project;
 	public $fk_commande;
+	public $fk_propal;
 	public $fk_ticket;
 	public $billable;
 	public $stock_in;
@@ -189,7 +191,24 @@ class Job extends CommonObject
 		if (!in_array($this->job_type, array(self::TYPE_ORDER, self::TYPE_INTERNAL, self::TYPE_PROTOTYPE, self::TYPE_REWORK), true)) {
 			return $this->setErrorAndFail($langs->trans('ErrorBadValueForParameter', (string) $this->job_type, $langs->transnoentitiesnoconv('JobType')));
 		}
-		if ($this->job_type === self::TYPE_ORDER) {
+		if ($this->job_type === self::TYPE_ORDER && (int) $this->fk_commande <= 0 && (int) $this->fk_propal > 0) {
+			// Started from a quote: a draft until the quote becomes an order (DesignTraceJobQuotes::moveToOrder())
+			require_once DOL_DOCUMENT_ROOT.'/comm/propal/class/propal.class.php';
+			$quote = new Propal($this->db);
+			if ($quote->fetch((int) $this->fk_propal) <= 0) {
+				return $this->setErrorAndFail($langs->trans('ErrorRecordNotFound'));
+			}
+			if (!in_array((int) $quote->status, array(Propal::STATUS_DRAFT, Propal::STATUS_VALIDATED, Propal::STATUS_SIGNED), true)) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobQuoteNotOpen', $quote->ref));
+			}
+			if ((int) $this->fk_soc > 0 && (int) $this->fk_soc !== (int) $quote->socid) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobOtherCustomer', $quote->ref));
+			}
+			$this->fk_soc = (int) $quote->socid;
+			if (empty($this->fk_project) && !empty($quote->fk_project)) {
+				$this->fk_project = (int) $quote->fk_project;
+			}
+		} elseif ($this->job_type === self::TYPE_ORDER) {
 			if ((int) $this->fk_commande <= 0) {
 				return $this->setErrorAndFail($langs->trans('ErrorFieldRequired', $langs->transnoentitiesnoconv('JobCustomerOrder')));
 			}
@@ -229,6 +248,7 @@ class Job extends CommonObject
 		}
 		if ($this->job_type !== self::TYPE_ORDER) {
 			$this->fk_commande = null;
+			$this->fk_propal = null;
 		}
 		$this->billable = ($this->billable === null || $this->billable === '' ? 1 : (int) (bool) $this->billable);
 		$this->stock_in = (int) (bool) $this->stock_in;
@@ -320,6 +340,7 @@ class Job extends CommonObject
 			"DELETE FROM ".$p."designtrace_jobstep WHERE fk_output IN (SELECT rowid FROM (".$outputs.") as x)",
 			"DELETE FROM ".$p."designtrace_joboutput_dep WHERE fk_output IN (SELECT rowid FROM (".$outputs.") as x)",
 			"DELETE FROM ".$p."designtrace_joboutput WHERE fk_job = ".((int) $this->id),
+			"DELETE FROM ".$p."designtrace_jobdocline WHERE fk_job = ".((int) $this->id),
 		);
 		foreach ($queries as $sql) {
 			if (!$this->db->query($sql)) {
@@ -374,6 +395,17 @@ class Job extends CommonObject
 
 		if ((int) $this->status !== self::STATUS_DRAFT) {
 			return $this->setErrorAndFail($langs->trans('ErrorJobBadStatus', $this->ref));
+		}
+		if ((int) $this->job_type === self::TYPE_ORDER) {
+			// A job started from a quote waits for its order, and an order job for the order to be validated
+			if ((int) $this->fk_commande <= 0) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobWaitsForOrder'));
+			}
+			require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
+			$order = new Commande($this->db);
+			if ($order->fetch((int) $this->fk_commande) <= 0 || (int) $order->status < Commande::STATUS_VALIDATED || (int) $order->status === Commande::STATUS_CANCELED) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobOrderNotOpen', (string) $order->ref));
+			}
 		}
 		$outputs = $this->fetchOutputs();
 		if (!$outputs) {
@@ -592,7 +624,7 @@ class Job extends CommonObject
 		}
 
 		if ($output->kind === JobOutput::KIND_ORDER_LINE) {
-			if ((int) $this->job_type !== self::TYPE_ORDER) {
+			if ((int) $this->job_type !== self::TYPE_ORDER || (int) $this->fk_commande <= 0) {
 				return $this->setErrorAndFail($langs->trans('ErrorJobOrderLineNeedsOrder'));
 			}
 			$sql = "SELECT rowid, fk_product, qty, description FROM ".$this->db->prefix()."commandedet";
@@ -603,6 +635,27 @@ class Job extends CommonObject
 				return $this->setErrorAndFail($langs->trans('ErrorJobLineNotInOrder'));
 			}
 			$output->fk_commandedet = (int) $line->rowid;
+			if (empty($output->fk_product) && !empty($line->fk_product)) {
+				$output->fk_product = (int) $line->fk_product;
+			}
+			if ($qty === null) {
+				$qty = (float) $line->qty;
+			}
+			if ($output->label === '' && empty($output->fk_product)) {
+				$output->label = dol_trunc(dol_string_nohtmltag((string) $line->description), 250);
+			}
+		} elseif ($output->kind === JobOutput::KIND_QUOTE_LINE) {
+			if ((int) $this->job_type !== self::TYPE_ORDER || (int) $this->fk_propal <= 0 || (int) $this->fk_commande > 0) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobQuoteLineNeedsQuote'));
+			}
+			$sql = "SELECT rowid, fk_product, qty, description FROM ".$this->db->prefix()."propaldet";
+			$sql .= " WHERE rowid = ".((int) ($data['fk_propaldet'] ?? 0))." AND fk_propal = ".((int) $this->fk_propal);
+			$resql = $this->db->query($sql);
+			$line = ($resql ? $this->db->fetch_object($resql) : null);
+			if (!$line) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobLineNotInQuote'));
+			}
+			$output->fk_propaldet = (int) $line->rowid;
 			if (empty($output->fk_product) && !empty($line->fk_product)) {
 				$output->fk_product = (int) $line->fk_product;
 			}

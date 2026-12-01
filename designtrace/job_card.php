@@ -112,7 +112,7 @@ if ($action == 'edit' || $action == 'update') {
 	if (!$object->canEdit()) {
 		$action = '';
 	}
-	foreach (array('job_type', 'fk_commande', 'fk_ticket', 'fk_soc') as $key) {
+	foreach (array('job_type', 'fk_commande', 'fk_propal', 'fk_ticket', 'fk_soc') as $key) {
 		$object->fields[$key]['noteditable'] = 1;
 	}
 }
@@ -236,10 +236,9 @@ if ($object->id > 0 && $action != 'edit' && $action != 'create') {
 
 	print '<div class="tabsAction">'.designtraceJobButtons($object, $user).'</div>';
 
+	designtracePrintJobAttachOrder($object, $user, $form);
 	designtracePrintJobOutputs($object, $form, $user);
-	if ((int) $object->status !== Job::STATUS_DRAFT) {
-		designtracePrintJobCost($object, $user);
-	}
+	designtracePrintJobCost($object, $user);	// Drafts too: the planned machine time charge before starting
 }
 
 llxFooter();

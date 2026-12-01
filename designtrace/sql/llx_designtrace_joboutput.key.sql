@@ -22,3 +22,6 @@ ALTER TABLE llx_designtrace_joboutput_dep ADD CONSTRAINT llx_designtrace_joboutp
 
 -- Phase 2 (stock), for databases created before it
 ALTER TABLE llx_designtrace_joboutput ADD COLUMN qty_stocked double(24,8) DEFAULT 0 NOT NULL;
+
+-- Quote lines (jobs started from a quote), for databases created before them
+ALTER TABLE llx_designtrace_joboutput ADD COLUMN fk_propaldet integer;

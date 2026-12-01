@@ -85,7 +85,7 @@ class ActionsDesignTrace extends CommonHookActions
 			$this->addJobButton($object);
 			return $this->addRaiseEcoButton($object);
 		}
-		if (in_array('ordercard', $contexts)) {
+		if (in_array('ordercard', $contexts) || in_array('propalcard', $contexts)) {
 			$this->addJobButton($object);
 		}
 		if (!in_array('propalcard', $contexts) && !in_array('ordercard', $contexts)) {
@@ -138,6 +138,12 @@ class ActionsDesignTrace extends CommonHookActions
 				return;
 			}
 			print dolGetButtonAction('', $langs->trans('JobCreateFromOrder'), 'default', $url.'&job_type='.Job::TYPE_ORDER.'&fk_commande='.((int) $object->id), '', true);
+		} elseif ($object->element == 'propal') {
+			// Draft, validated or signed quotes: a draft job, set Ready once the quote has become an order
+			if (!in_array((int) $object->status, array(0, 1, 2), true)) {
+				return;
+			}
+			print dolGetButtonAction($langs->trans('JobCreateFromQuoteHelp'), $langs->trans('JobCreateFromQuote'), 'default', $url.'&job_type='.Job::TYPE_ORDER.'&fk_propal='.((int) $object->id), '', true);
 		} elseif ($object->element == 'ticket') {
 			print dolGetButtonAction('', $langs->trans('JobCreateRework'), 'default', $url.'&job_type='.Job::TYPE_REWORK.'&fk_ticket='.((int) $object->id), '', true);
 		}
@@ -447,6 +453,10 @@ class ActionsDesignTrace extends CommonHookActions
 				// Quoting a revision again: what it actually cost on its last job
 				dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
 				$this->resprints .= designtraceQuoteJobCostRows($this->db, $object, $user);
+			}
+			if (isModEnabled('designtrace')) {
+				dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
+				$this->resprints .= designtraceDocumentJobRows($this->db, $object, $user);
 			}
 			return 0;
 		}

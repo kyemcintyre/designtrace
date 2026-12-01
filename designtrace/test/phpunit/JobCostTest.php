@@ -23,6 +23,8 @@
 
 require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
 require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
+require_once DOL_DOCUMENT_ROOT.'/comm/propal/class/propal.class.php';
+require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
 dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
 
 class JobCostTest extends DesignTraceTestCase
@@ -229,5 +231,102 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertEqualsWithDelta(0.0, DesignTraceJobCost::getRevenue($jobs['remake']), 0.001, 'The line was already made by the first job');
 		$jobs['first']->cancel($this->user);
 		$this->assertEqualsWithDelta(200.0, DesignTraceJobCost::getRevenue($jobs['remake']), 0.001, 'A cancelled job gives its share back');
+	}
+
+	public function testMachineTimeChargedWithAServiceOnTheQuoteThenTheOrder()
+	{
+		if (!isModEnabled('resource')) {
+			$this->markTestSkipped('Machines are Dolibarr resources');
+		}
+		$service = new Product($this->db);
+		$service->ref = 'ZZ-PRINT-HOUR-'.mt_rand(10000, 99999);
+		$service->label = 'ZZ Printer time';
+		$service->type = Product::TYPE_SERVICE;
+		$service->price = 40;
+		$service->price_base_type = 'HT';
+		$service->status = 1;
+		$this->assertOk($service->create($this->user), $service, 'Create service');
+		$machine = $this->newMachine(12);
+		$this->db->query("UPDATE ".$this->db->prefix()."resource_extrafields SET ".DesignTraceJobCost::SERVICE_FIELD." = ".((int) $service->id)." WHERE fk_object = ".$machine);
+		$this->assertSame(array($machine), array_keys(DesignTraceJobCost::getMachineServices($this->db, array($machine))));
+
+		// A draft quote job: 3 shades, printed in 90 planned minutes
+		$customer = $this->newCustomer();
+		$quote = $this->newQuote($customer->id, false);
+		$this->assertGreaterThan(0, $quote->addline('ZZ lamp shade', 50, 3, 0), (string) $quote->error);
+		$quote->fetch($quote->id);
+		$job = $this->newJob(Job::TYPE_ORDER, array('fk_propal' => $quote->id));
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_QUOTE_LINE, 'fk_propaldet' => $quote->lines[0]->id));
+		$this->assertIsObject($output, (string) $job->error);
+		$step = $job->addStep($this->user, $output, 'ZZ Print', JobStep::TYPE_PRINT, $machine, 90);
+		$this->assertIsObject($step, (string) $job->error);
+
+		$charges = DesignTraceJobCost::getMachineCharges($job);
+		$this->assertSame(90, $charges[$machine]['minutes'] ?? null);
+		$this->assertEqualsWithDelta(1.5, $charges[$machine]['hours'], 0.001);
+		$this->assertEqualsWithDelta(60.0, $charges[$machine]['amount'], 0.001, '1.5 h at the service\'s 40, not the 12 an hour it costs');
+
+		// Added to the quote, then updated (not added twice) when the plan changes
+		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$quote->fetch($quote->id);
+		$this->assertCount(2, $quote->lines);
+		$this->assertSame((int) $service->id, (int) $quote->lines[1]->fk_product);
+		$this->assertEquals(1.5, (float) $quote->lines[1]->qty);
+		$this->assertEquals(40, (float) $quote->lines[1]->subprice);
+		$this->assertStringContainsString('90 min planned', (string) $quote->lines[1]->desc);
+		$this->db->query("UPDATE ".$this->db->prefix()."designtrace_jobstep SET planned_minutes = 120 WHERE rowid = ".((int) $step->id));
+		$step->planned_minutes = 120;	// recordAttempt() saves the step as it has it
+		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$quote->fetch($quote->id);
+		$this->assertCount(2, $quote->lines, 'Updated, not added again');
+		$this->assertEquals(2, (float) $quote->lines[1]->qty);
+		$this->assertStringContainsString('120 min planned', (string) $quote->lines[1]->desc, 'The text follows the plan too');
+
+		// The step moves to another printer: the first printer's line goes, the new one's is added
+		$other = $this->newMachine(12);
+		$this->db->query("UPDATE ".$this->db->prefix()."resource_extrafields SET ".DesignTraceJobCost::SERVICE_FIELD." = ".((int) $service->id)." WHERE fk_object = ".$other);
+		$this->db->query("UPDATE ".$this->db->prefix()."designtrace_jobstep SET fk_resource = ".$other." WHERE rowid = ".((int) $step->id));
+		$step->fk_resource = $other;
+		$this->assertSame(2, DesignTraceJobCost::syncMachineLines($this->user, $job), 'One line removed, one added');
+		$quote->fetch($quote->id);
+		$this->assertCount(2, $quote->lines, 'Never charged twice');
+		$this->assertStringContainsString(DesignTraceJobCost::machineRef($this->db, $other), (string) $quote->lines[1]->desc);
+		$machine = $other;
+		$this->assertLessThan(0, DesignTraceJobCost::syncMachineLines($this->newUser(array('job/read', 'job/write')), $job), 'Needs the quote create right too');
+
+		// The order made from the quote takes the line with the job; edits on the order line are what count
+		$order = new Commande($this->db);
+		$orderid = $order->createFromProposal($quote, $this->user);
+		$this->assertGreaterThan(0, $orderid, (string) $order->error);
+		$order->fetch($orderid);
+		$job->fetch($job->id);
+		$this->assertSame((int) $orderid, (int) $job->fk_commande);
+		$this->assertEqualsWithDelta(150.0 + 80.0, (float) DesignTraceJobCost::getRevenue($job), 0.001, 'The machine line came with the order');
+		$this->db->query("DELETE FROM ".$this->db->prefix()."commandedet WHERE rowid = ".((int) $order->lines[1]->id));
+		$this->assertEqualsWithDelta(150.0, (float) DesignTraceJobCost::getRevenue($job), 0.001, 'Machine time not on the order is not revenue');
+		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$order->fetch($orderid);
+		$this->assertCount(2, $order->lines, 'Added back');
+		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$order->fetch($orderid);
+		$this->assertCount(2, $order->lines, 'The quote\'s machine line is the order\'s');
+		$this->assertOk($order->updateline($order->lines[1]->id, $order->lines[1]->desc, 40, 2, 10, 0, 0, 0, 'HT', 0, '', '', 1), $order, '10% off the machine time');
+		$this->assertOk($order->valid($this->user), $order, 'Validate order');
+		$this->assertLessThan(0, DesignTraceJobCost::syncMachineLines($this->user, $job), 'Only on a draft');
+		$this->assertStringContainsString('no longer a draft', DesignTraceJobCost::$error);
+		$this->assertEqualsWithDelta(150.0 + 72.0, (float) DesignTraceJobCost::getRevenue($job), 0.001, 'Shades 3 × 50, machine 2 h × 40 less 10%');
+
+		// Bill extra on a machine with a service is at the service's price
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
+		$this->assertIsObject($job->recordAttempt($this->user, $step, JobAttempt::RESULT_SUCCESS, array('qty_good' => 3, 'machine_minutes' => 150)), (string) $job->error);
+		$suggestion = DesignTraceJobCost::getSuggestedCharges($job)[DesignTraceJobCost::chargeKey(DesignTraceJobCost::KIND_MACHINE, $machine)] ?? array();
+		$this->assertEquals(30, (float) ($suggestion['qty'] ?? 0), '150 min against 120 planned');
+		$this->assertSame((int) $service->id, $suggestion['fk_product'] ?? null);
+		$this->assertEqualsWithDelta(40.0, (float) ($suggestion['unit_price'] ?? 0), 0.001);
+
+		ob_start();
+		designtracePrintJobCost($job, $this->user);
+		$html = ob_get_clean();
+		$this->assertStringContainsString($service->ref, $html, 'Charged with the service on the cost block');
 	}
 }
