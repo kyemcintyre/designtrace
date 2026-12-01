@@ -506,13 +506,24 @@ class DesignTraceJobCost
 	 */
 	public static function moveMachineLines($db, $jobid, $map)
 	{
-		$resql = $db->query("SELECT rowid, fk_line FROM ".$db->prefix()."designtrace_jobdocline WHERE fk_job = ".((int) $jobid)." AND element = 'propal'");
+		$sql = "SELECT l.rowid, l.fk_line, d.fk_product FROM ".$db->prefix()."designtrace_jobdocline as l";
+		$sql .= " LEFT JOIN ".$db->prefix()."propaldet as d ON d.rowid = l.fk_line WHERE l.fk_job = ".((int) $jobid)." AND l.element = 'propal'";
+		$resql = $db->query($sql);
 		$rows = array();
 		while ($resql && ($obj = $db->fetch_object($resql))) {
 			$rows[] = $obj;
 		}
+		$products = array();
+		$resql = ($map ? $db->query("SELECT rowid, fk_product FROM ".$db->prefix()."commandedet WHERE rowid IN (".$db->sanitize(implode(',', array_map('intval', $map))).")") : false);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$products[(int) $obj->rowid] = (int) $obj->fk_product;
+		}
 		foreach ($rows as $row) {
 			$line = (int) ($map[(int) $row->fk_line] ?? 0);
+			// Only onto a line of the same service: never take over another order line
+			if ($line > 0 && ($products[$line] ?? -1) !== (int) $row->fk_product) {
+				$line = 0;
+			}
 			$db->query($line > 0
 				? "UPDATE ".$db->prefix()."designtrace_jobdocline SET element = 'commande', fk_line = ".$line." WHERE rowid = ".((int) $row->rowid)
 				: "DELETE FROM ".$db->prefix()."designtrace_jobdocline WHERE rowid = ".((int) $row->rowid));

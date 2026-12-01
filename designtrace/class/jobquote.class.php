@@ -106,9 +106,10 @@ class DesignTraceJobQuote
 	 * @param	DoliDB	$db			Database handler
 	 * @param	int		$quoteid	Quote
 	 * @param	int		$orderid	Order
+	 * @param	bool	$byPosition	Match line by line when both have as many lines (an order copied from the quote)
 	 * @return	array<int,int>
 	 */
-	public static function matchLines($db, $quoteid, $orderid)
+	public static function matchLines($db, $quoteid, $orderid, $byPosition = true)
 	{
 		$fetch = function ($table, $fk, $id) use ($db) {
 			$rows = array();
@@ -121,7 +122,7 @@ class DesignTraceJobQuote
 		$quote = $fetch('propaldet', 'fk_propal', $quoteid);
 		$order = $fetch('commandedet', 'fk_commande', $orderid);
 		$map = array();
-		if (count($quote) === count($order)) {
+		if ($byPosition && count($quote) === count($order)) {
 			foreach ($quote as $i => $line) {
 				$map[$line['id']] = $order[$i]['id'];
 			}
@@ -176,7 +177,8 @@ class DesignTraceJobQuote
 			$job->error = $langs->trans('ErrorJobOrderNotOpen', $order->ref);
 			return -1;
 		}
-		$result = self::moveJob($db, $user, $job, $order, self::matchLines($db, (int) $job->fk_propal, (int) $order->id));
+		// Not a copy of the quote: same line count says nothing, match by product and quantity only
+		$result = self::moveJob($db, $user, $job, $order, self::matchLines($db, (int) $job->fk_propal, (int) $order->id, false));
 		if ($result > 0) {
 			$job->fetch($job->id);
 			$job->warnings = self::$warnings;
