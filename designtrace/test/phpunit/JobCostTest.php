@@ -280,6 +280,18 @@ class JobCostTest extends DesignTraceTestCase
 		$quote->fetch($quote->id);
 		$this->assertCount(2, $quote->lines, 'Updated, not added again');
 		$this->assertEquals(2, (float) $quote->lines[1]->qty);
+		$this->assertStringContainsString('120 min planned', (string) $quote->lines[1]->desc, 'The text follows the plan too');
+
+		// The step moves to another printer: the first printer's line goes, the new one's is added
+		$other = $this->newMachine(12);
+		$this->db->query("UPDATE ".$this->db->prefix()."resource_extrafields SET ".DesignTraceJobCost::SERVICE_FIELD." = ".((int) $service->id)." WHERE fk_object = ".$other);
+		$this->db->query("UPDATE ".$this->db->prefix()."designtrace_jobstep SET fk_resource = ".$other." WHERE rowid = ".((int) $step->id));
+		$step->fk_resource = $other;
+		$this->assertSame(2, DesignTraceJobCost::syncMachineLines($this->user, $job), 'One line removed, one added');
+		$quote->fetch($quote->id);
+		$this->assertCount(2, $quote->lines, 'Never charged twice');
+		$this->assertStringContainsString(DesignTraceJobCost::machineRef($this->db, $other), (string) $quote->lines[1]->desc);
+		$machine = $other;
 		$this->assertLessThan(0, DesignTraceJobCost::syncMachineLines($this->newUser(array('job/read', 'job/write')), $job), 'Needs the quote create right too');
 
 		// The order made from the quote takes the line with the job; edits on the order line are what count
@@ -289,6 +301,12 @@ class JobCostTest extends DesignTraceTestCase
 		$order->fetch($orderid);
 		$job->fetch($job->id);
 		$this->assertSame((int) $orderid, (int) $job->fk_commande);
+		$this->assertEqualsWithDelta(150.0 + 80.0, (float) DesignTraceJobCost::getRevenue($job), 0.001, 'The machine line came with the order');
+		$this->db->query("DELETE FROM ".$this->db->prefix()."commandedet WHERE rowid = ".((int) $order->lines[1]->id));
+		$this->assertEqualsWithDelta(150.0, (float) DesignTraceJobCost::getRevenue($job), 0.001, 'Machine time not on the order is not revenue');
+		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$order->fetch($orderid);
+		$this->assertCount(2, $order->lines, 'Added back');
 		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
 		$order->fetch($orderid);
 		$this->assertCount(2, $order->lines, 'The quote\'s machine line is the order\'s');

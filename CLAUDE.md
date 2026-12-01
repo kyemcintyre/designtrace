@@ -527,7 +527,9 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   a validated order (button disabled with the reason). On `ORDER_CREATE` from the quote (trigger, never blocks the
   order) `moveToOrder()` sets `fk_commande` and turns quote-line outputs into order-line outputs (`matchLines()`: by
   position when both have as many lines, as Dolibarr copies them, else by product and qty; unmatched ones become product
-  outputs with their label, in `$warnings`). `fk_propal` is kept. Copy and reorder source work on quote jobs too
+  outputs with their label, in `$warnings`). An order not made from the quote (same customer, draft/validated/in
+  progress) is attached by hand: "Attach an order" on the job card (`attachOrder()`, `fetchAttachableOrders()`). Both go
+  through `moveJob()`, which undoes its output changes by hand if anything fails. `fk_propal` is kept. Copy and reorder source work on quote jobs too
   (`copyOutputs()` matches quote lines; `findReorderSource()` follows a reorder quote back to the original order's job).
   Quote and order cards list their jobs (`designtraceDocumentJobRows()`). Tests: `JobQuoteTest`.
 - Revisions: Released only, prototype jobs also Draft/In review (`checkRevision()`).
@@ -593,10 +595,12 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
   Block on the job card (drafts too). **Machine time charged with a service**: Resource extrafield
   `designtrace_billing_service` (a service product, its price per hour; created on activation) makes the machine's
-  charge planned minutes × max(1, runs not failed) × that price (`getMachineCharges()`), while its hourly rate stays the
-  cost; revenue adds it (the order line as it stands once synced), bill extra on that machine uses the service.
+  charge planned minutes × max(1, runs not failed) × that price for the job's customer (`getMachineCharges()`,
+  `applyCustomerPrices()`: `Product::getSellPrice()`), while its hourly rate stays the cost; revenue counts it only once
+  its line is on the order (that line as it stands); bill extra on that machine uses the service.
   "Add machine time to <ref>" (`syncMachineLines()`, job write + quote/order create, draft documents only) adds a
-  service line per machine to the job's order, else its quote, or updates its qty; lines are mapped in
+  service line per machine to the job's order, else its quote, updates its hours and text, and deletes the lines of
+  machines no longer charged (step moved, skipped, plan or service removed); lines are mapped in
   `llx_designtrace_jobdocline` and follow the job from the quote to the order (`moveMachineLines()`). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
   Done/Closed job with good parts of it). Tests: `JobCostTest`.
 - Machine queue (phase 6, `machine_queue.php`, `class/jobqueue.class.php` `DesignTraceJobQueue`,

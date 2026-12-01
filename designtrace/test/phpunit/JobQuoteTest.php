@@ -69,7 +69,7 @@ class JobQuoteTest extends DesignTraceTestCase
 		$job->addStep($this->user, $base, 'ZZ Print base', JobStep::TYPE_PRINT);
 
 		$this->assertSame(-1, $job->setReady($this->user), 'Cannot start before the order');
-		$this->assertStringContainsString('order is made from the quote', (string) $job->error);
+		$this->assertStringContainsString('it has an order', (string) $job->error);
 
 		$rows = designtraceDocumentJobRows($this->db, $quote, $this->user);
 		$this->assertStringContainsString('job_card.php?id='.((int) $job->id), $rows, 'Listed on the quote card');
@@ -122,5 +122,33 @@ class JobQuoteTest extends DesignTraceTestCase
 		$this->assertSame('ZZ lamp base', (string) $outputs[0]->label);
 		$this->assertCount(1, DesignTraceJobQuote::$warnings);
 		$this->assertSame(0, DesignTraceJobQuote::moveToOrder($this->db, $this->user, $quote->id, $order->id), 'Moved once');
+	}
+
+	public function testAttachAnOrderNotMadeFromTheQuote()
+	{
+		$customer = $this->newCustomer();
+		$quote = $this->newQuoteWithLines($customer->id);
+		$job = $this->newQuoteJob($quote);
+		$shade = $job->addOutput($this->user, array('kind' => JobOutput::KIND_QUOTE_LINE, 'fk_propaldet' => $quote->lines[0]->id));
+		$this->assertIsObject($shade, (string) $job->error);
+
+		$this->assertLessThan(0, DesignTraceJobQuote::attachOrder($this->db, $this->user, $job, $this->newOrder($this->newCustomer('ZZ Other')->id, false)->id), 'Another customer\'s order');
+		$this->assertStringContainsString('another customer', (string) $job->error);
+		$this->assertLessThan(0, DesignTraceJobQuote::attachOrder($this->db, $this->newUser(array('job/read')), $job, 1), 'Needs job write');
+
+		// An order made by hand with the same lines
+		$order = $this->newOrder($customer->id, false, false, array(array(50, 3), array(80, 1)));
+		$this->assertArrayHasKey((int) $order->id, DesignTraceJobQuote::fetchAttachableOrders($this->db, $job));
+		$this->assertSame(1, DesignTraceJobQuote::attachOrder($this->db, $this->user, $job, $order->id), (string) $job->error);
+		$this->assertSame((int) $order->id, (int) $job->fk_commande);
+		$order->fetch($order->id);
+		$outputs = $job->fetchOutputs();
+		$this->assertSame(JobOutput::KIND_ORDER_LINE, (int) $outputs[0]->kind);
+		$this->assertSame((int) $order->lines[0]->id, (int) $outputs[0]->fk_commandedet);
+		$this->assertLessThan(0, DesignTraceJobQuote::attachOrder($this->db, $this->user, $job, $order->id), 'Once only');
+
+		$job->addStep($this->user, $outputs[0], 'ZZ Print shade', JobStep::TYPE_PRINT);
+		$this->assertOk($order->valid($this->user), $order, 'Validate order');
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
 	}
 }

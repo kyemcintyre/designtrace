@@ -236,6 +236,7 @@ if ($object->id > 0 && $action != 'edit' && $action != 'create') {
 
 	print '<div class="tabsAction">'.designtraceJobButtons($object, $user).'</div>';
 
+	designtracePrintJobAttachOrder($object, $user, $form);
 	designtracePrintJobOutputs($object, $form, $user);
 	designtracePrintJobCost($object, $user);	// Drafts too: the planned machine time charge before starting
 }

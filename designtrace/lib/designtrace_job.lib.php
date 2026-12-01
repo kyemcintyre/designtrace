@@ -98,6 +98,13 @@ function designtraceDoJobActions($action, $job, $user)
 	};
 	$confirmed = (GETPOST('confirm', 'alpha') === 'yes');
 
+	// A job waiting on its quote, whose order was not made from the quote
+	if ($action === 'attachorder' && $rights['write']) {
+		dol_include_once('/designtrace/class/jobquote.class.php');
+		$result = DesignTraceJobQuote::attachOrder($job->db, $user, $job, GETPOSTINT('fk_order'));
+		$done($result, $langs->trans('JobAttachedToOrder'));
+	}
+
 	// Workflow
 	if ($action === 'confirm_jobready' && $confirmed && $rights['write']) {
 		$done($job->setReady($user), $langs->trans('JobIsReady', $job->ref));
@@ -696,4 +703,32 @@ function designtracePrintJobPhotos($job, $names, $class = 'designtrace-jobphotos
 		print '<a href="'.dol_escape_htmltag($url).'" target="_blank" rel="noopener"><img src="'.dol_escape_htmltag($url).'" alt="'.dol_escape_htmltag($name).'" loading="lazy" style="max-height: 64px; max-width: 96px; margin: 2px 4px 2px 0; border-radius: 4px;"></a>';
 	}
 	print '</div>';
+}
+
+/**
+ * Attach-an-order form on a draft job waiting on its quote, for an order not made from the quote
+ *
+ * @param	Job		$job	Job
+ * @param	User	$user	User
+ * @param	Form	$form	Form helper
+ * @return	void
+ */
+function designtracePrintJobAttachOrder($job, $user, $form)
+{
+	global $langs;
+	if ((int) $job->status !== Job::STATUS_DRAFT || (int) $job->job_type !== Job::TYPE_ORDER || (int) $job->fk_commande > 0 || (int) $job->fk_propal <= 0
+		|| !$user->hasRight('designtrace', 'job', 'write')) {
+		return;
+	}
+	dol_include_once('/designtrace/class/jobquote.class.php');
+	$orders = DesignTraceJobQuote::fetchAttachableOrders($job->db, $job);
+	if (!$orders) {
+		return;
+	}
+	print '<form method="POST" action="'.dol_buildpath('/designtrace/job_card.php', 1).'?id='.((int) $job->id).'" class="paddingbottom">';
+	print '<input type="hidden" name="token" value="'.newToken().'"><input type="hidden" name="action" value="attachorder">';
+	print $form->textwithpicto($langs->trans('JobAttachOrder'), $langs->trans('JobAttachOrderHelp')).' ';
+	print $form->selectarray('fk_order', $orders, '', 1, 0, 0, '', 0, 0, 0, '', 'minwidth200').' ';
+	print '<input type="submit" class="button smallpaddingimp" value="'.dol_escape_htmltag($langs->trans('JobAttachOrderButton')).'">';
+	print '</form>';
 }

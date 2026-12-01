@@ -92,36 +92,10 @@ class DesignTraceJobQuote
 				self::$warnings[] = $job->ref.': '.$order->ref;
 				continue;
 			}
-			$job->fk_commande = (int) $order->id;
-			$job->fk_soc = (int) $order->socid;
-			if (empty($job->fk_project) && !empty($order->fk_project)) {
-				$job->fk_project = (int) $order->fk_project;
-			}
-			if ($job->update($user, 1) < 0) {
+			if (self::moveJob($db, $user, $job, $order, $map) < 0) {
 				return -1;
 			}
-			foreach ($job->fetchOutputs() as $output) {
-				if ((int) $output->kind !== JobOutput::KIND_QUOTE_LINE) {
-					continue;
-				}
-				$lineid = (int) ($map[(int) $output->fk_propaldet] ?? 0);
-				$sql = "UPDATE ".$db->prefix()."designtrace_joboutput SET fk_propaldet = NULL,";
-				if ($lineid > 0) {
-					$sql .= " kind = ".JobOutput::KIND_ORDER_LINE.", fk_commandedet = ".$lineid;
-				} else {
-					$label = $job->getOutputLabel($output, false);
-					$sql .= " kind = ".JobOutput::KIND_PRODUCT.", label = '".$db->escape($label)."'";
-					self::$warnings[] = $job->ref.': '.$label;
-				}
-				$sql .= " WHERE rowid = ".((int) $output->id);
-				if (!$db->query($sql)) {
-					return -1;
-				}
-			}
-			dol_include_once('/designtrace/class/jobcost.class.php');
-			DesignTraceJobCost::moveMachineLines($db, (int) $job->id, $map);
 			$moved++;
-			dol_syslog(__METHOD__.' job '.$job->ref.' moved from quote '.((int) $quoteid).' to order '.$order->ref, LOG_INFO);
 		}
 		return $moved;
 	}
@@ -163,5 +137,131 @@ class DesignTraceJobQuote
 			}
 		}
 		return $map;
+	}
+
+	/**
+	 * Attach an order to a job waiting on its quote, when the order was not made from the quote (made by hand, cloned):
+	 * same customer, not cancelled or closed; lines matched as when the order is made from the quote.
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	User	$user		User (job write)
+	 * @param	Job		$job		Draft job waiting on its quote
+	 * @param	int		$orderid	Order
+	 * @return	int					1 if OK, <0 if KO ($job->error)
+	 */
+	public static function attachOrder($db, User $user, Job $job, $orderid)
+	{
+		global $langs;
+		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
+		self::$warnings = array();
+		if (!$user->hasRight('designtrace', 'job', 'write')) {
+			$job->error = $langs->trans('NotEnoughPermissions');
+			return -1;
+		}
+		if ((int) $job->status !== Job::STATUS_DRAFT || (int) $job->job_type !== Job::TYPE_ORDER || (int) $job->fk_commande > 0 || (int) $job->fk_propal <= 0) {
+			$job->error = $langs->trans('ErrorJobNotWaitingForOrder');
+			return -1;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
+		$order = new Commande($db);
+		if ($order->fetch((int) $orderid) <= 0) {
+			$job->error = $langs->trans('ErrorRecordNotFound');
+			return -1;
+		}
+		if ((int) $order->socid !== (int) $job->fk_soc) {
+			$job->error = $langs->trans('ErrorJobOtherCustomer', $order->ref);
+			return -1;
+		}
+		if (!in_array((int) $order->status, array(Commande::STATUS_DRAFT, Commande::STATUS_VALIDATED, Commande::STATUS_SHIPMENTONPROCESS), true)) {
+			$job->error = $langs->trans('ErrorJobOrderNotOpen', $order->ref);
+			return -1;
+		}
+		$result = self::moveJob($db, $user, $job, $order, self::matchLines($db, (int) $job->fk_propal, (int) $order->id));
+		if ($result > 0) {
+			$job->fetch($job->id);
+			$job->warnings = self::$warnings;
+		}
+		return $result;
+	}
+
+	/**
+	 * Customer's orders a waiting job can be attached to (draft, validated, in progress)
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @param	Job		$job	Job
+	 * @return	array<int,string>	Order id => ref
+	 */
+	public static function fetchAttachableOrders($db, Job $job)
+	{
+		$orders = array();
+		if ((int) $job->fk_soc <= 0) {
+			return $orders;
+		}
+		require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
+		$sql = "SELECT rowid, ref, ref_client FROM ".$db->prefix()."commande WHERE fk_soc = ".((int) $job->fk_soc);
+		$sql .= " AND entity IN (".getEntity('commande').") AND fk_statut IN (".Commande::STATUS_DRAFT.", ".Commande::STATUS_VALIDATED.", ".Commande::STATUS_SHIPMENTONPROCESS.")";
+		$sql .= " ORDER BY rowid DESC";
+		$resql = $db->query($sql.$db->plimit(100));
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$orders[(int) $obj->rowid] = $obj->ref.($obj->ref_client ? ' ('.$obj->ref_client.')' : '');
+		}
+		return $orders;
+	}
+
+	/**
+	 * Move one job to the order: its quote-line outputs become order-line outputs (or product outputs when their line has
+	 * no match), then the job takes the order. Each change is undone by hand on failure (a rollback nested in the order's
+	 * transaction does nothing), so a job is never left half moved.
+	 *
+	 * @param	DoliDB				$db		Database handler
+	 * @param	User				$user	User
+	 * @param	Job					$job	Job waiting on its quote
+	 * @param	Commande			$order	Order
+	 * @param	array<int,int>		$map	Quote line => order line
+	 * @return	int							1 if OK, <0 if KO
+	 */
+	private static function moveJob($db, User $user, Job $job, $order, $map)
+	{
+		$undo = array();
+		$restore = function () use ($db, &$undo) {
+			foreach (array_reverse($undo) as $sql) {
+				$db->query($sql);
+			}
+		};
+		foreach ($job->fetchOutputs() as $output) {
+			if ((int) $output->kind !== JobOutput::KIND_QUOTE_LINE) {
+				continue;
+			}
+			$lineid = (int) ($map[(int) $output->fk_propaldet] ?? 0);
+			$sql = "UPDATE ".$db->prefix()."designtrace_joboutput SET fk_propaldet = NULL,";
+			if ($lineid > 0) {
+				$sql .= " kind = ".JobOutput::KIND_ORDER_LINE.", fk_commandedet = ".$lineid;
+			} else {
+				$label = $job->getOutputLabel($output, false);
+				$sql .= " kind = ".JobOutput::KIND_PRODUCT.", label = '".$db->escape($label)."'";
+				self::$warnings[] = $job->ref.': '.$label;
+			}
+			$sql .= " WHERE rowid = ".((int) $output->id);
+			if (!$db->query($sql)) {
+				$job->error = $db->lasterror();
+				$restore();
+				return -1;
+			}
+			$undo[] = "UPDATE ".$db->prefix()."designtrace_joboutput SET kind = ".JobOutput::KIND_QUOTE_LINE.", fk_propaldet = ".((int) $output->fk_propaldet).", fk_commandedet = NULL, label = ".($output->label === null ? "NULL" : "'".$db->escape((string) $output->label)."'")." WHERE rowid = ".((int) $output->id);
+		}
+		$job->fk_commande = (int) $order->id;
+		$job->fk_soc = (int) $order->socid;
+		if (empty($job->fk_project) && !empty($order->fk_project)) {
+			$job->fk_project = (int) $order->fk_project;
+		}
+		if ($job->update($user, 1) < 0) {
+			$job->fk_commande = null;
+			$restore();
+			return -1;
+		}
+		dol_include_once('/designtrace/class/jobcost.class.php');
+		DesignTraceJobCost::moveMachineLines($db, (int) $job->id, $map);
+		dol_syslog(__METHOD__.' job '.$job->ref.' moved from quote '.((int) $job->fk_propal).' to order '.$order->ref, LOG_INFO);
+		return 1;
 	}
 }
