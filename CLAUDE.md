@@ -601,7 +601,8 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   dismissed (rows in `jobcharge`). Approve and dismiss lock the job row (`SELECT ... FOR UPDATE`) before reading the
   overrun, so a double submit cannot bill twice. `isRateFieldMissing()` warns on the cost block and the machine queue
   when Resource was turned on after DesignTrace. `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
-  overrun, price editable: product sale price else PMP, machine rate per hour) adds a line to the draft invoice an earlier
+  overrun, price editable: the material's sale price for the customer (price level) else PMP, machine service else
+  rate per hour) adds a line to the draft invoice an earlier
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
   Block on the job card (drafts too). **Machine time charged with a service**: Resource extrafield
   `designtrace_billing_service` (a service product, its price per hour; created on activation) makes the machine's
