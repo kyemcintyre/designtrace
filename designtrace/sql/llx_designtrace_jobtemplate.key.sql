@@ -18,3 +18,6 @@ ALTER TABLE llx_designtrace_jobtemplatestep ADD INDEX idx_designtrace_jobtemplat
 ALTER TABLE llx_designtrace_jobtemplatestep ADD CONSTRAINT llx_designtrace_jobtemplatestep_fk_template FOREIGN KEY (fk_template) REFERENCES llx_designtrace_jobtemplate(rowid);
 ALTER TABLE llx_designtrace_jobtemplatematerial ADD INDEX idx_designtrace_jobtemplatematerial_fk_step (fk_templatestep);
 ALTER TABLE llx_designtrace_jobtemplatematerial ADD CONSTRAINT llx_designtrace_jobtemplatematerial_fk_step FOREIGN KEY (fk_templatestep) REFERENCES llx_designtrace_jobtemplatestep(rowid);
+
+-- Labour time of template steps, for databases created before it
+ALTER TABLE llx_designtrace_jobtemplatestep ADD COLUMN labour_minutes integer;

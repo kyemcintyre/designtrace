@@ -329,4 +329,99 @@ class JobCostTest extends DesignTraceTestCase
 		$html = ob_get_clean();
 		$this->assertStringContainsString($service->ref, $html, 'Charged with the service on the cost block');
 	}
+
+	/**
+	 * A service on sale at $price an hour
+	 */
+	private function newService($ref, $price)
+	{
+		$service = new Product($this->db);
+		$service->ref = $ref.'-'.mt_rand(10000, 99999);
+		$service->label = $ref;
+		$service->type = Product::TYPE_SERVICE;
+		$service->price = $price;
+		$service->price_base_type = 'HT';
+		$service->status = 1;
+		$this->assertOk($service->create($this->user), $service, 'Create service');
+		return $service;
+	}
+
+	public function testLabourCostAtEachUsersRate()
+	{
+		$this->setConst('DESIGNTRACE_LABOUR_RATE', '30');
+		$this->db->query("UPDATE ".$this->db->prefix()."user SET thm = NULL WHERE rowid = ".((int) $this->user->id));
+		$sander = $this->newUser(array('job/read', 'job/attempt'));
+		$this->db->query("UPDATE ".$this->db->prefix()."user SET thm = 45 WHERE rowid = ".((int) $sander->id));
+
+		$job = $this->newJob(Job::TYPE_INTERNAL);
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'ZZ vase', 'qty' => 1));
+		$step = $job->addStep($this->user, $output, 'ZZ Sand', JobStep::TYPE_POSTPROCESS, 0, null, 30);
+		$this->assertIsObject($step, (string) $job->error);
+		$this->assertSame(30, (int) $step->labour_minutes);
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
+		$this->assertIsObject($job->recordAttempt($sander, $step, JobAttempt::RESULT_FAILED, array('pct_complete' => 50, 'failure_reason' => 'other', 'labour_minutes' => 40)), (string) $job->error);
+		$this->assertIsObject($job->recordAttempt($this->user, $step, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1)), (string) $job->error);
+
+		$cost = DesignTraceJobCost::getCost($job);
+		$this->assertSame(70, $cost['labour_minutes'], '40 recorded, then the plan (30) where none was recorded');
+		$this->assertEqualsWithDelta(30.0 + 15.0, $cost['labour'], 0.001, '40 min at the user\'s 45, 30 min at the default 30');
+		$this->assertEqualsWithDelta($cost['labour'], $cost['total'], 0.001, 'No material or machine on this job');
+		$this->assertEqualsWithDelta(45.0, DesignTraceJobCost::getUnitCosts($job)[(int) $output->id] ?? 0, 0.001);
+	}
+
+	public function testEstimateLabourServiceAndSuggestedPrice()
+	{
+		$this->setConst('DESIGNTRACE_LABOUR_RATE', '30');
+		$this->setConst('DESIGNTRACE_JOB_MARKUP', '50');
+		$labour = $this->newService('ZZ-LABOUR', 60);
+		$this->setConst('DESIGNTRACE_LABOUR_SERVICE', $labour->ref);
+		$resin = new Product($this->db);
+		$resin->ref = 'ZZ-RESIN-'.mt_rand(10000, 99999);
+		$resin->label = 'ZZ resin';
+		$resin->type = Product::TYPE_PRODUCT;
+		$this->assertOk($resin->create($this->user), $resin, 'Create product');
+		$this->db->query("UPDATE ".$this->db->prefix()."product SET cost_price = 2, pmp = 0 WHERE rowid = ".((int) $resin->id));
+
+		// A draft quote job: 3 parts, one step with 10 resin (20 at cost) and 30 min of hands-on work
+		$customer = $this->newCustomer();
+		$quote = $this->newQuote($customer->id, false);
+		$this->assertGreaterThan(0, $quote->addline('ZZ figurine', 1, 3, 0), (string) $quote->error);
+		$quote->fetch($quote->id);
+		$job = $this->newJob(Job::TYPE_ORDER, array('fk_propal' => $quote->id));
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_QUOTE_LINE, 'fk_propaldet' => $quote->lines[0]->id));
+		$step = $job->addStep($this->user, $output, 'ZZ Cast', JobStep::TYPE_POSTPROCESS, 0, null, 30);
+		$this->assertIsObject($job->addMaterial($this->user, $step, $resin->id, 10), (string) $job->error);
+
+		$e = DesignTraceJobCost::getEstimate($job)['outputs'][(int) $output->id];
+		$this->assertEqualsWithDelta(20.0, $e['material'], 0.001);
+		$this->assertEqualsWithDelta(15.0, $e['labour'], 0.001, '30 min at 30 an hour');
+		$this->assertEqualsWithDelta(35.0, $e['cost'], 0.001);
+		$this->assertEqualsWithDelta(0.0, $e['allowance'], 0.001, 'No machine, no failure history');
+		$this->assertEqualsWithDelta(30.0 + 30.0, $e['price'], 0.001, 'Resin + 50 %, labour at the service\'s 60 an hour');
+		$this->assertEqualsWithDelta(20.0, $e['unit_price'], 0.001);
+
+		// Onto the quote line it makes
+		$this->assertSame(1, DesignTraceJobCost::applySuggestedPrice($this->user, $job, $output->id), DesignTraceJobCost::$error);
+		$quote->fetch($quote->id);
+		$this->assertEquals(20, (float) $quote->lines[0]->subprice);
+		$this->assertEquals(3, (float) $quote->lines[0]->qty, 'Its quantity kept');
+		$this->assertLessThan(0, DesignTraceJobCost::applySuggestedPrice($this->newUser(array('job/read', 'job/write')), $job, $output->id), 'Needs the quote create right too');
+
+		// Labour on its own line: charged there, so no longer in the part's price
+		$charges = DesignTraceJobCost::getTimeCharges($job);
+		$this->assertEqualsWithDelta(30.0, $charges[DesignTraceJobCost::LABOUR_KEY]['amount'] ?? 0, 0.001, '0.5 h at 60');
+		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$quote->fetch($quote->id);
+		$this->assertCount(2, $quote->lines);
+		$this->assertSame((int) $labour->id, (int) $quote->lines[1]->fk_product);
+		$this->assertStringContainsString('30 min planned', (string) $quote->lines[1]->desc);
+		$estimate = DesignTraceJobCost::getEstimate($job);
+		$this->assertSame(array(DesignTraceJobCost::LABOUR_KEY), $estimate['separate']);
+		$this->assertEqualsWithDelta(10.0, $estimate['outputs'][(int) $output->id]['unit_price'], 0.001, 'Resin only: 30 / 3');
+
+		ob_start();
+		designtracePrintJobCost($job, $this->user);
+		$html = ob_get_clean();
+		$this->assertStringContainsString('applyprice', $html, 'The estimate block with its button');
+	}
 }

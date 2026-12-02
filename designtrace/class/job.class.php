@@ -925,10 +925,11 @@ class Job extends CommonObject
 	 * @param	string		$label			Label
 	 * @param	int			$type			JobStep::TYPE_*
 	 * @param	int			$fkResource		Machine (Dolibarr resource), 0 = none
-	 * @param	?int		$plannedMinutes	Planned minutes per run
+	 * @param	?int		$plannedMinutes	Planned machine minutes per run
+	 * @param	?int		$labourMinutes	Planned hands-on minutes per run
 	 * @return	JobStep|int<-1,-1>
 	 */
-	public function addStep(User $user, $output, $label, $type = JobStep::TYPE_PRINT, $fkResource = 0, $plannedMinutes = null)
+	public function addStep(User $user, $output, $label, $type = JobStep::TYPE_PRINT, $fkResource = 0, $plannedMinutes = null, $labourMinutes = null)
 	{
 		global $langs;
 		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
@@ -946,6 +947,7 @@ class Job extends CommonObject
 		$step->type = (int) $type;
 		$step->fk_resource = ((int) $fkResource > 0 ? (int) $fkResource : null);
 		$step->planned_minutes = ($plannedMinutes === null || $plannedMinutes === '' ? null : max(0, (int) $plannedMinutes));
+		$step->labour_minutes = ($labourMinutes === null || $labourMinutes === '' ? null : max(0, (int) $labourMinutes));
 		$step->status = JobStep::STATUS_TODO;
 		$step->position = $this->nextPosition('designtrace_jobstep', 'fk_output', (int) $output->id);
 		if ($step->create($user) <= 0) {
@@ -1114,7 +1116,7 @@ class Job extends CommonObject
 
 	/**
 	 * Record a run of a step. $data: qty_good, qty_scrap, pct_complete (failed runs: how far it got, 0-100),
-	 * machine_minutes, failure_reason (required when failed or partial, JobAttempt::FAILURE_REASONS), note.
+	 * machine_minutes, labour_minutes, failure_reason (required when failed or partial, JobAttempt::FAILURE_REASONS), note.
 	 * A failed run has no good parts. The step starts if it was to do, the job goes In progress, the output's
 	 * good and scrap quantities are recomputed, and the step's planned materials are taken off the shelf: as used, or
 	 * for a failed run plan × % complete as waste. $data['materials'][material id] = array('qty' => actual quantity,
@@ -1152,6 +1154,7 @@ class Job extends CommonObject
 		$attempt->qty_scrap = max(0, (float) ($data['qty_scrap'] ?? 0));
 		$attempt->pct_complete = ($result === JobAttempt::RESULT_SUCCESS ? 100 : min(100, max(0, (int) ($data['pct_complete'] ?? 0))));
 		$attempt->machine_minutes = (isset($data['machine_minutes']) && $data['machine_minutes'] !== '' ? max(0, (int) $data['machine_minutes']) : null);
+		$attempt->labour_minutes = (isset($data['labour_minutes']) && $data['labour_minutes'] !== '' ? max(0, (int) $data['labour_minutes']) : null);
 		$attempt->failure_reason = (string) ($data['failure_reason'] ?? '');
 		$attempt->note = trim((string) ($data['note'] ?? ''));
 		if ($result === JobAttempt::RESULT_SUCCESS) {

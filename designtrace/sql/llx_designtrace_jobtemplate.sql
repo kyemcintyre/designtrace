@@ -32,7 +32,8 @@ CREATE TABLE llx_designtrace_jobtemplatestep(
 	label varchar(255) NOT NULL,
 	type smallint DEFAULT 1 NOT NULL,
 	fk_resource integer,
-	planned_minutes integer
+	planned_minutes integer,
+	labour_minutes integer
 ) ENGINE=innodb;
 
 CREATE TABLE llx_designtrace_jobtemplatematerial(

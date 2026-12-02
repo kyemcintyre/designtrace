@@ -603,7 +603,20 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   service line per machine to the job's order, else its quote, updates its hours and text, and deletes the lines of
   machines no longer charged (step moved, skipped, plan or service removed); lines are mapped in
   `llx_designtrace_jobdocline` and follow the job from the quote to the order (`moveMachineLines()`, only onto an order
-  line of the same service). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
+  line of the same service).
+  **Labour**: step `labour_minutes` (planned hands-on minutes per run, any step type, kept in route templates) and attempt
+  `labour_minutes` (actual; empty = the plan). Cost = minutes × the recording user's hourly rate (core `user.thm`), else
+  `DESIGNTRACE_LABOUR_RATE` (`getLabourRate()`); in `getCost()` (`labour`, `labour_minutes`, per output). Charged with the
+  service `DESIGNTRACE_LABOUR_SERVICE` (ref or id, `getLabourService()`) like machine time: `getTimeCharges()` = machine
+  charges + labour under `LABOUR_KEY` (0), so "Add machine and labour time" puts a labour line too (`jobdocline.fk_resource`
+  0). No bill extra for labour overruns.
+  **Estimate** (`getEstimate()`, block "Estimate and suggested price" on billable jobs, drafts included): per step, planned
+  materials at PMP else cost price, machine minutes at the hourly rate, labour minutes at the default labour rate, × expected
+  runs 1 / (1 − the machine's failure rate over 12 months, `fetchEstimatorStats()`, capped at 0.9); the extra is the failure
+  allowance. Price: machine/labour time at their services for the customer (left out when already on its own line of the
+  job's document, `separate`), the rest at cost + `DESIGNTRACE_JOB_MARKUP` %. "Set on <ref>" (`applySuggestedPrice()`, draft
+  quote/order, job write + create right) puts the unit price on the output's quote/order line, keeping everything else.
+  Settings under "Production jobs: labour and pricing". Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
   Done/Closed job with good parts of it). Tests: `JobCostTest`.
 - Machine queue (phase 6, `machine_queue.php`, `class/jobqueue.class.php` `DesignTraceJobQueue`,
   `lib/designtrace_jobqueue.lib.php`, `js/machinequeue.js`, `css/machinequeue.css`, column `jobstep.queue_position`):

@@ -1159,13 +1159,41 @@ JobChargedHours = Charged (planned)
 JobCharged = To charge
 JobActualCost = Actual cost
 JobMachineLine = Machine time on %s (%s min planned)
-JobAddMachineLines = Add machine time to %s
-JobMachineLinesDone = Machine time: %s line(s) added or updated.
+JobAddMachineLines = Add machine and labour time to %s
+JobMachineLinesDone = Machine and labour time: %s line(s) added, updated or removed.
 ErrorJobMachineLinesNoDocument = Machine time lines go on the job's order, or its quote before the order exists.
 ErrorJobMachineLinesNotDraft = %s is no longer a draft: machine time lines can only be added to a draft.
-ErrorJobMachineLinesNone = No step of this job is on a machine with a service and planned minutes.
+ErrorJobMachineLinesNone = Nothing to charge: no step is on a machine with a service and planned minutes, and no step has planned labour with a labour service set up.
 JobAttachOrder = Attach an order
 JobAttachOrderHelp = For an order of this customer that was not made from the quote. Quote lines are matched to its lines (in order when both have as many lines, else by product and quantity); unmatched ones become product outputs.
 JobAttachOrderButton = Attach
 ErrorJobNotWaitingForOrder = Only a draft job started from a quote, without an order yet, can be attached to an order.
 JobAttachedToOrder = The job now belongs to the order: it can be set Ready once the order is validated.
+
+#
+# Production jobs: labour and estimate
+#
+JobPricingSetup = Production jobs: labour and pricing
+DESIGNTRACE_LABOUR_RATE = Labour cost per hour
+DESIGNTRACE_LABOUR_RATETooltip = What an hour of hands-on work costs you, for users without an hourly rate on their user card (Dolibarr's own hourly rate there wins).
+DESIGNTRACE_LABOUR_SERVICE = Labour service (charged)
+DESIGNTRACE_LABOUR_SERVICETooltip = Reference or id of the Dolibarr service you charge labour with, priced per hour. Empty: labour is a cost only, priced in the estimate at cost + markup.
+DESIGNTRACE_JOB_MARKUP = Markup in the estimate (%)
+DESIGNTRACE_JOB_MARKUPTooltip = Added to the cost of materials, and of machine and labour time without a service, in a job's suggested price.
+JobLabourMinutes = Labour (min)
+JobLabourShort = labour %s min
+JobLabour = Labour
+JobCostLabour = Labour (%s min)
+JobLabourLine = Labour on %s (%s min planned)
+JobEstimate = Estimate and suggested price
+JobEstimateMaterial = Material
+JobEstimateAllowance = Failure allowance
+JobEstimateCost = Cost
+JobSuggestedPrice = Suggested price
+JobSuggestedUnitPrice = Unit price
+JobApplyPrice = Set on %s
+JobPriceApplied = Suggested unit price set on the line.
+JobEstimateHelp = From the route: planned materials at their average cost, machine minutes at each machine's hourly rate, labour minutes at the labour rate, all scaled for each machine's failure rate over the last 12 months. Price: machine and labour time at their services, the rest at cost + %s %%.
+JobEstimateSeparate = Machine or labour time already on its own line of the quote/order is left out of the price.
+ErrorJobPriceNoLine = Only an output made from a line of the job's quote or order can take the suggested price.
+ErrorJobPriceNothing = Nothing to price: add steps, materials or planned minutes first.

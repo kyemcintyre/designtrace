@@ -22,6 +22,7 @@ CREATE TABLE llx_designtrace_jobstep(
 	type smallint DEFAULT 1 NOT NULL,		-- 1 print, 2 machine, 3 post-process, 4 paint, 5 assemble, 6 QC
 	fk_resource integer,					-- machine (Dolibarr resource)
 	planned_minutes integer,
+	labour_minutes integer,				-- planned hands-on minutes per run (removal, sanding, painting, assembly)
 	status smallint DEFAULT 0 NOT NULL,		-- 0 to do, 1 doing, 2 done, 3 skipped
 	queue_position integer,					-- order in its machine's queue (empty = after the ordered ones)
 	date_start datetime,
@@ -55,6 +56,7 @@ CREATE TABLE llx_designtrace_jobattempt(
 	qty_good double(24,8) DEFAULT 0 NOT NULL,
 	qty_scrap double(24,8) DEFAULT 0 NOT NULL,
 	machine_minutes integer,
+	labour_minutes integer,					-- hands-on minutes actually spent
 	failure_reason varchar(32),
 	note text,
 	date_creation datetime NOT NULL,
