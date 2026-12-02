@@ -142,9 +142,10 @@ function designtracePrintJobCost($job, $user)
 		print '<tr class="liste_titre"><td>'.$langs->trans('JobMachineTime').'</td><td>'.$langs->trans('Service').'</td><td class="right">'.$langs->trans('JobChargedHours').'</td>';
 		print '<td class="right">'.$langs->trans('JobCharged').'</td><td class="right">'.$langs->trans('JobActualCost').'</td><td class="right">'.$langs->trans('Margin').'</td></tr>';
 		foreach ($charges as $rid => $charge) {
-			$isLabour = ((int) $rid === DesignTraceJobCost::LABOUR_KEY);
-			$actual = ($isLabour ? $cost['labour'] : (float) ($cost['machines'][$rid]['cost'] ?? 0.0));
-			$actualMinutes = ($isLabour ? $cost['labour_minutes'] : (int) ($cost['machines'][$rid]['minutes'] ?? 0));
+			$isLabour = ((int) $rid < 0);
+			$row = ($isLabour ? ($cost['labour_services'][-(int) $rid] ?? array()) : ($cost['machines'][$rid] ?? array()));
+			$actual = (float) ($row['cost'] ?? 0.0);
+			$actualMinutes = (int) ($row['minutes'] ?? 0);
 			print '<tr class="oddeven"><td>'.($isLabour ? $langs->trans('JobLabour') : dol_escape_htmltag(DesignTraceJobCost::machineRef($db, (int) $rid))).'</td>';
 			print '<td>'.dol_escape_htmltag($charge['service']['ref']).' <span class="opacitymedium">'.$langs->trans('JobCostRate', $money($charge['service']['price'])).'</span></td>';
 			print '<td class="right">'.price2num($charge['hours']).' h</td><td class="right">'.$money($charge['amount']).'</td>';

@@ -927,9 +927,10 @@ class Job extends CommonObject
 	 * @param	int			$fkResource		Machine (Dolibarr resource), 0 = none
 	 * @param	?int		$plannedMinutes	Planned machine minutes per run
 	 * @param	?int		$labourMinutes	Planned hands-on minutes per run
+	 * @param	int			$labourService	Labour service (a Dolibarr service), 0 = the default one
 	 * @return	JobStep|int<-1,-1>
 	 */
-	public function addStep(User $user, $output, $label, $type = JobStep::TYPE_PRINT, $fkResource = 0, $plannedMinutes = null, $labourMinutes = null)
+	public function addStep(User $user, $output, $label, $type = JobStep::TYPE_PRINT, $fkResource = 0, $plannedMinutes = null, $labourMinutes = null, $labourService = 0)
 	{
 		global $langs;
 		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
@@ -948,6 +949,7 @@ class Job extends CommonObject
 		$step->fk_resource = ((int) $fkResource > 0 ? (int) $fkResource : null);
 		$step->planned_minutes = ($plannedMinutes === null || $plannedMinutes === '' ? null : max(0, (int) $plannedMinutes));
 		$step->labour_minutes = ($labourMinutes === null || $labourMinutes === '' ? null : max(0, (int) $labourMinutes));
+		$step->fk_labour_service = ((int) $labourService > 0 ? (int) $labourService : null);
 		$step->status = JobStep::STATUS_TODO;
 		$step->position = $this->nextPosition('designtrace_jobstep', 'fk_output', (int) $output->id);
 		if ($step->create($user) <= 0) {

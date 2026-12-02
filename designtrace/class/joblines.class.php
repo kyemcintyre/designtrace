@@ -213,6 +213,7 @@ class JobStep extends DesignTraceJobPart
 		"fk_resource" => array("type" => "integer", "label" => "JobMachine", "enabled" => "1", 'position' => 50, 'notnull' => 0, "visible" => "1"),
 		"planned_minutes" => array("type" => "integer", "label" => "JobPlannedMinutes", "enabled" => "1", 'position' => 60, 'notnull' => 0, "visible" => "1"),
 		"labour_minutes" => array("type" => "integer", "label" => "JobLabourMinutes", "enabled" => "1", 'position' => 65, 'notnull' => 0, "visible" => "1"),
+		"fk_labour_service" => array("type" => "integer:Product:product/class/product.class.php", "label" => "JobLabourService", "enabled" => "1", 'position' => 66, 'notnull' => 0, "visible" => "1"),
 		"status" => array("type" => "integer", "label" => "Status", "enabled" => "1", 'position' => 70, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"queue_position" => array("type" => "integer", "label" => "JobQueuePosition", "enabled" => "1", 'position' => 75, 'notnull' => 0, "visible" => "0"),
 		"date_start" => array("type" => "datetime", "label" => "DateStart", "enabled" => "1", 'position' => 80, 'notnull' => 0, "visible" => "1"),
@@ -230,6 +231,8 @@ class JobStep extends DesignTraceJobPart
 	public $planned_minutes;
 	/** @var ?int Planned hands-on minutes per run */
 	public $labour_minutes;
+	/** @var ?int Labour service (product), empty = DESIGNTRACE_LABOUR_SERVICE */
+	public $fk_labour_service;
 	public $status;
 	public $queue_position;
 	public $date_start;
