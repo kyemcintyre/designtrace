@@ -193,7 +193,7 @@ function designtraceDoJobActions($action, $job, $user)
 	// Steps and materials
 	if ($action === 'addstep' && $rights['write'] && ($output = $loadOutput())) {
 		$minutes = GETPOST('planned_minutes', 'alpha');
-		$result = $job->addStep($user, $output, GETPOST('step_label', 'alphanohtml'), GETPOSTINT('step_type'), GETPOSTINT('fk_resource'), ($minutes === '' ? null : (int) $minutes), GETPOST('labour_minutes', 'int'));
+		$result = $job->addStep($user, $output, GETPOST('step_label', 'alphanohtml'), GETPOSTINT('step_type'), GETPOSTINT('fk_resource'), ($minutes === '' ? null : (int) $minutes), GETPOST('labour_minutes', 'int'), GETPOSTINT('fk_labour_service'));
 		$done(is_object($result) ? 1 : -1);
 	}
 	if ($action === 'confirm_removestep' && $confirmed && $rights['write'] && ($step = $loadStep())) {
@@ -503,7 +503,9 @@ function designtracePrintJobOutputs($job, $form, $user)
 			print '</td>';
 			print '<td class="right">'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '');
 			if ((int) $step->labour_minutes > 0) {
-				print ' <span class="opacitymedium" title="'.dol_escape_htmltag($langs->trans('JobLabourMinutes')).'">'.img_picto('', 'user', 'class="pictofixedwidth"').((int) $step->labour_minutes).'</span>';
+				$labourServices = designtraceLabourServiceOptions($db);
+				$labourTitle = $langs->trans('JobLabourMinutes').((int) $step->fk_labour_service > 0 && isset($labourServices[(int) $step->fk_labour_service]) ? ': '.$labourServices[(int) $step->fk_labour_service] : '');
+				print ' <span class="opacitymedium" title="'.dol_escape_htmltag($labourTitle).'">'.img_picto('', 'user', 'class="pictofixedwidth"').((int) $step->labour_minutes).'</span>';
 			}
 			print '</td>';
 			print '<td>'.dolGetStatus($langs->trans($stepstatus[(int) $step->status]), '', '', $stepbadge[(int) $step->status], 1).'</td>';
@@ -611,6 +613,10 @@ function designtracePrintJobOutputs($job, $form, $user)
 			}
 			print ' <input type="number" min="0" class="flat width75" name="planned_minutes" placeholder="'.dol_escape_htmltag($langs->trans('JobPlannedMinutes')).'">';
 			print ' <input type="number" min="0" class="flat width75" name="labour_minutes" placeholder="'.dol_escape_htmltag($langs->trans('JobLabourMinutes')).'">';
+			$labourServices = designtraceLabourServiceOptions($db);
+			if ($labourServices) {
+				print ' '.$form->selectarray('fk_labour_service', $labourServices, 0, $langs->trans('JobLabourServiceDefault'), 0, 0, '', 0, 0, 0, '', 'minwidth150');
+			}
 			print ' <input type="submit" class="button smallpaddingimp" value="'.$langs->trans('Add').'"></form>';
 			print '</td></tr>';
 		}
@@ -741,4 +747,24 @@ function designtracePrintJobAttachOrder($job, $user, $form)
 	print $form->selectarray('fk_order', $orders, '', 1, 0, 0, '', 0, 0, 0, '', 'minwidth200').' ';
 	print '<input type="submit" class="button smallpaddingimp" value="'.dol_escape_htmltag($langs->trans('JobAttachOrderButton')).'">';
 	print '</form>';
+}
+
+/**
+ * Services labour can be charged with, for the step form and the setup (id => "ref - label")
+ *
+ * @param	DoliDB	$db		Database handler
+ * @return	array<int,string>
+ */
+function designtraceLabourServiceOptions($db)
+{
+	global $conf;
+	if (!isset($conf->cache['designtrace_labourservices'])) {
+		$conf->cache['designtrace_labourservices'] = array();
+		$sql = "SELECT rowid, ref, label FROM ".$db->prefix()."product WHERE fk_product_type = 1 AND entity IN (".getEntity('product').") ORDER BY ref";
+		$resql = $db->query($sql.$db->plimit(500));
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$conf->cache['designtrace_labourservices'][(int) $obj->rowid] = $obj->ref.' - '.$obj->label;
+		}
+	}
+	return $conf->cache['designtrace_labourservices'];
 }

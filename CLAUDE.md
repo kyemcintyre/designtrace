@@ -614,14 +614,16 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   machines no longer charged (step moved, skipped, plan or service removed); lines are mapped in
   `llx_designtrace_jobdocline` and follow the job from the quote to the order (`moveMachineLines()`, only onto an order
   line of the same service).
-  **Labour**: step `labour_minutes` (planned hands-on minutes per run, any step type, kept in route templates) and attempt
-  `labour_minutes` (actual; empty = the plan). Cost = minutes × the recording user's hourly rate (core `user.thm`), else
-  `DESIGNTRACE_LABOUR_RATE` (`getLabourRate()`); in `getCost()` (`labour`, `labour_minutes`, per output). Charged with the
-  service `DESIGNTRACE_LABOUR_SERVICE` (ref or id, `getLabourService()`) like machine time: `getTimeCharges()` = machine
-  charges + labour under `LABOUR_KEY` (0), so "Add machine and labour time" puts a labour line too (`jobdocline.fk_resource`
-  0). No bill extra for labour overruns.
+  **Labour**: step `labour_minutes` (planned hands-on minutes per run, any step type) and `fk_labour_service` (a Dolibarr
+  service, picked on the step form; empty = the default `DESIGNTRACE_LABOUR_SERVICE`, picked in the setup; an old
+  reference value still resolves), both kept in route templates; attempt `labour_minutes` (actual; empty = the plan).
+  Cost = minutes × the service's **cost price**, else the recording user's hourly rate (core `user.thm`), else
+  `DESIGNTRACE_LABOUR_RATE` (`getLabourRate()`); in `getCost()` (`labour`, `labour_minutes`, `labour_services` per service,
+  per output). Charged at the service's **sale price for the customer** (price level, customer prices): `getTimeCharges()` =
+  machine charges + one entry per labour service under `labourKey()` (minus the service id, also `jobdocline.fk_resource`),
+  so "Add machine and labour time" puts one line per labour service. No bill extra for labour overruns.
   **Estimate** (`getEstimate()`, block "Estimate and suggested price" on billable jobs, drafts included): per step, planned
-  materials at PMP else cost price, machine minutes at the hourly rate, labour minutes at the default labour rate, × expected
+  materials at PMP else cost price, machine minutes at the hourly rate, labour minutes at each step's labour service cost price (else the fallback rate), × expected
   runs 1 / (1 − the machine's failure rate over 12 months, `fetchEstimatorStats()`, capped at 0.9); the extra is the failure
   allowance. Price: machine/labour time at their services and materials at their sale price, all for the customer
   (`applyCustomerPrices()`: price levels, customer prices; time left out when already on its own line of the job's

@@ -155,10 +155,13 @@ foreach (array('DESIGNTRACE_CREDIT_RATE_PRODUCT_1', 'DESIGNTRACE_CREDIT_RATE_PRO
 
 // Production jobs: labour and pricing of the estimate
 $formSetup->newItem('JobPricingSetup')->setAsTitle();
-foreach (array('DESIGNTRACE_LABOUR_RATE', 'DESIGNTRACE_LABOUR_SERVICE', 'DESIGNTRACE_JOB_MARKUP') as $key) {
+dol_include_once('/designtrace/lib/designtrace_job.lib.php');
+foreach (array('DESIGNTRACE_LABOUR_SERVICE', 'DESIGNTRACE_LABOUR_RATE', 'DESIGNTRACE_JOB_MARKUP') as $key) {
 	$item = $formSetup->newItem($key);
 	$item->helpText = $langs->trans($key.'Tooltip');
-	if ($key !== 'DESIGNTRACE_LABOUR_SERVICE') {
+	if ($key === 'DESIGNTRACE_LABOUR_SERVICE') {
+		$item->setAsSelect(array('' => '') + designtraceLabourServiceOptions($db));
+	} else {
 		$item->fieldAttr['placeholder'] = '0';
 		$item->cssClass = 'maxwidth100';
 	}
