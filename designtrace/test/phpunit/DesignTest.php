@@ -201,4 +201,15 @@ class DesignTest extends DesignTraceTestCase
 		$this->assertSame(Design::OWNERSHIP_WORKSHOP, (int) $design->ownership);
 		$this->assertSame(1, (int) $design->confidential);
 	}
+
+	public function testNeverValidatedWithoutANumber()
+	{
+		$this->setConst('DESIGNTRACE_DESIGN_ADDON', 'mod_design_advanced');
+		$this->setConst('DESIGNTRACE_DESIGN_ADVANCED_MASK', null);
+		$design = $this->newDesign();
+		$this->assertLessThan(0, $design->validate($this->user), 'Mask rule without a mask: no number 0');
+		$design->fetch($design->id);
+		$this->assertSame(Design::STATUS_DRAFT, (int) $design->status);
+		$this->assertStringStartsWith('(PROV', (string) $design->ref);
+	}
 }

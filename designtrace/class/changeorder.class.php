@@ -1538,7 +1538,7 @@ class ChangeOrder extends CommonObject
 				'@phan-var-force ModeleNumRefChangeOrder $obj';
 				$numref = $obj->getNextValue($this);
 
-				if ($numref != '' && $numref != '-1') {
+				if (!empty($numref) && $numref != '-1') {	// A mask model returns 0 when no mask is set up
 					return $numref;
 				} else {
 					$this->error = $obj->error;

@@ -43,6 +43,18 @@ class DesignTraceJobCost
 	/** Extrafield of Dolibarr resources holding the service you charge machine time with (priced per hour) */
 	const SERVICE_FIELD = 'designtrace_billing_service';
 
+	/**
+	 * Key of a labour service among time charges and time lines (jobdocline.fk_resource): minus its product id, so it
+	 * never clashes with a machine (resource ids > 0)
+	 *
+	 * @param	int		$serviceid	Labour service (product id)
+	 * @return	int
+	 */
+	public static function labourKey($serviceid)
+	{
+		return -abs((int) $serviceid);
+	}
+
 	/** @var string Last error */
 	public static $error = '';
 
@@ -150,7 +162,8 @@ class DesignTraceJobCost
 				$prices[$service['id']] = $service['price'];
 				if ($product->fetch($service['id']) > 0) {
 					$sell = $product->getSellPrice($mysoc, $soc);
-					if (is_array($sell) && isset($sell['pu_ht'])) {
+					// A price level or customer price that is not filled in (0) leaves the base price
+					if (is_array($sell) && isset($sell['pu_ht']) && (float) $sell['pu_ht'] > 0) {
 						$prices[$service['id']] = (float) $sell['pu_ht'];
 					}
 				}
@@ -193,16 +206,182 @@ class DesignTraceJobCost
 	}
 
 	/**
+	 * Labour cost per hour when the labour service has no cost price: the user's hourly rate (user card, Dolibarr's
+	 * thm) when set, else DESIGNTRACE_LABOUR_RATE
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @param	int		$userid	User who did the work, 0 for the default rate
+	 * @return	float
+	 */
+	public static function getLabourRate($db, $userid = 0)
+	{
+		static $cache = array();
+		$default = (float) price2num(getDolGlobalString('DESIGNTRACE_LABOUR_RATE', '0'));
+		if ((int) $userid <= 0) {
+			return $default;
+		}
+		if (!isset($cache[(int) $userid])) {
+			$resql = $db->query("SELECT thm FROM ".$db->prefix()."user WHERE rowid = ".((int) $userid));
+			$obj = ($resql ? $db->fetch_object($resql) : null);
+			$cache[(int) $userid] = ($obj && $obj->thm !== null && (float) $obj->thm > 0 ? (float) $obj->thm : null);
+		}
+		return ($cache[(int) $userid] ?? $default);
+	}
+
+	/**
+	 * Labour services (Dolibarr services, priced and costed per hour) by id, with their base sale price and cost price
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @param	int[]	$ids	Product ids
+	 * @return	array<int,array{id:int,ref:string,label:string,price:float,cost:float}>
+	 */
+	public static function getLabourServices($db, $ids)
+	{
+		$ids = array_values(array_filter(array_map('intval', $ids)));
+		$services = array();
+		if (!$ids) {
+			return $services;
+		}
+		$sql = "SELECT rowid, ref, label, price, cost_price FROM ".$db->prefix()."product WHERE fk_product_type = 1 AND entity IN (".getEntity('product').")";
+		$sql .= " AND rowid IN (".$db->sanitize(implode(',', $ids)).")";
+		$resql = $db->query($sql);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$services[(int) $obj->rowid] = array('id' => (int) $obj->rowid, 'ref' => (string) $obj->ref, 'label' => (string) $obj->label, 'price' => (float) $obj->price, 'cost' => (float) $obj->cost_price);
+		}
+		return $services;
+	}
+
+	/**
+	 * Default labour service (DESIGNTRACE_LABOUR_SERVICE: a service picked in the setup; a reference typed before is still
+	 * understood), used by steps that do not name their own
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @return	?array{id:int,ref:string,label:string,price:float,cost:float}
+	 */
+	public static function getLabourService($db)
+	{
+		$product = trim(getDolGlobalString('DESIGNTRACE_LABOUR_SERVICE'));
+		if ($product === '') {
+			return null;
+		}
+		$id = 0;
+		if (ctype_digit($product)) {
+			$id = (int) $product;
+		} else {
+			$resql = $db->query("SELECT rowid FROM ".$db->prefix()."product WHERE ref = '".$db->escape($product)."' AND entity IN (".getEntity('product').")");
+			$obj = ($resql ? $db->fetch_object($resql) : null);
+			$id = ($obj ? (int) $obj->rowid : 0);
+		}
+		return (self::getLabourServices($db, array($id))[$id] ?? null);
+	}
+
+	/**
+	 * Labour service and cost per hour for a run: the step's service, else the default one; its cost price, else the
+	 * user's hourly rate, else the fallback rate
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	int		$serviceid	Step's labour service, 0 for the default one
+	 * @param	int		$userid		User doing the work
+	 * @return	array{service:int,rate:float}
+	 */
+	public static function resolveLabour($db, $serviceid, $userid)
+	{
+		$service = ((int) $serviceid > 0 ? (self::getLabourServices($db, array((int) $serviceid))[(int) $serviceid] ?? null) : self::getLabourService($db));
+		return array('service' => ($service ? $service['id'] : 0), 'rate' => ($service && $service['cost'] > 0 ? $service['cost'] : self::getLabourRate($db, $userid)));
+	}
+
+	/**
+	 * Labour of a job's steps that are not skipped: per step its planned minutes, the runs it took (at least 1, failed
+	 * ones left out) and its labour service (the step's own, else the default one)
+	 *
+	 * @param	Job		$job	Job
+	 * @return	array<int,array{output:int,minutes:int,runs:int,service:int}>	By step id
+	 */
+	private static function fetchLabourSteps($job)
+	{
+		$db = $job->db;
+		$p = $db->prefix();
+		$default = self::getLabourService($db);
+		$sql = "SELECT s.rowid, s.fk_output, s.labour_minutes, s.fk_labour_service,";
+		$sql .= " (SELECT COUNT(a.rowid) FROM ".$p."designtrace_jobattempt as a WHERE a.fk_step = s.rowid AND a.result <> ".JobAttempt::RESULT_FAILED.") as runs";
+		$sql .= " FROM ".$p."designtrace_jobstep as s INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output";
+		$sql .= " WHERE o.fk_job = ".((int) $job->id)." AND s.labour_minutes > 0 AND s.status <> ".JobStep::STATUS_SKIPPED;
+		$resql = $db->query($sql);
+		$steps = array();
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$steps[(int) $obj->rowid] = array('output' => (int) $obj->fk_output, 'minutes' => (int) $obj->labour_minutes, 'runs' => max(1, (int) $obj->runs),
+				'service' => ((int) $obj->fk_labour_service > 0 ? (int) $obj->fk_labour_service : ($default ? $default['id'] : 0)));
+		}
+		return $steps;
+	}
+
+	/**
+	 * Machine and labour time charged to the customer: getMachineCharges() plus, per labour service (key labourKey()),
+	 * the route's planned labour minutes (× runs once more than one good run was needed) at that service's price for the
+	 * customer (price level, customer prices)
+	 *
+	 * @param	Job		$job	Job
+	 * @return	array<int,array{minutes:int,hours:float,service:array{id:int,ref:string,label:string,price:float},amount:float}>
+	 */
+	public static function getTimeCharges($job)
+	{
+		$charges = self::getMachineCharges($job);
+		$minutes = array();
+		foreach (self::fetchLabourSteps($job) as $s) {
+			if ($s['service'] > 0) {
+				$minutes[$s['service']] = ($minutes[$s['service']] ?? 0) + $s['minutes'] * $s['runs'];
+			}
+		}
+		$services = self::applyCustomerPrices($job->db, self::getLabourServices($job->db, array_keys($minutes)), (int) $job->fk_soc);
+		foreach ($minutes as $sid => $min) {
+			if (isset($services[$sid]) && $services[$sid]['price'] > 0) {
+				$hours = round($min / 60, 2);
+				$charges[self::labourKey($sid)] = array('minutes' => $min, 'hours' => $hours, 'service' => $services[$sid], 'amount' => $hours * $services[$sid]['price']);
+			}
+		}
+		return $charges;
+	}
+
+	/**
 	 * Actual cost of a job. Machine minutes not recorded on an attempt count as the step's plan.
 	 *
 	 * @param	Job		$job	Job
-	 * @return	array{material_used:float,material_waste:float,machine:float,machine_minutes:int,total:float,machines:array<int,array{minutes:int,planned:int,rate:float,cost:float}>,outputs:array<int,float>}
+	 * Labour: minutes recorded on each attempt (else the step's plan) at the cost price of the step's labour service (else
+	 * the default one), else the rate of the user who recorded it.
+	 *
+	 * @param	Job		$job	Job
+	 * @return	array{material_used:float,material_waste:float,machine:float,machine_minutes:int,labour:float,labour_minutes:int,labour_services:array<int,array{minutes:int,cost:float}>,total:float,machines:array<int,array{minutes:int,planned:int,rate:float,cost:float}>,outputs:array<int,float>}
 	 */
 	public static function getCost($job)
 	{
 		$db = $job->db;
 		$p = $db->prefix();
-		$cost = array('material_used' => 0.0, 'material_waste' => 0.0, 'machine' => 0.0, 'machine_minutes' => 0, 'total' => 0.0, 'machines' => array(), 'outputs' => array());
+		$cost = array('material_used' => 0.0, 'material_waste' => 0.0, 'machine' => 0.0, 'machine_minutes' => 0, 'labour' => 0.0, 'labour_minutes' => 0, 'labour_services' => array(), 'total' => 0.0, 'machines' => array(), 'outputs' => array());
+
+		// Labour, at the rate kept on each run when it was recorded; runs recorded before rates were kept: the cost price
+		// of the labour service, else the hourly rate of whoever recorded it
+		$sql = "SELECT s.fk_output, COALESCE(a.fk_labour_service, s.fk_labour_service) as fk_labour_service, a.fk_user_creat, a.labour_rate,";
+		$sql .= " SUM(COALESCE(a.labour_minutes, s.labour_minutes, 0)) as minutes FROM ".$p."designtrace_jobattempt as a";
+		$sql .= " INNER JOIN ".$p."designtrace_jobstep as s ON s.rowid = a.fk_step INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output";
+		$sql .= " WHERE o.fk_job = ".((int) $job->id)." GROUP BY s.fk_output, COALESCE(a.fk_labour_service, s.fk_labour_service), a.fk_user_creat, a.labour_rate";
+		$resql = $db->query($sql);
+		$labour = array();
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$labour[] = $obj;
+		}
+		$defaultLabour = self::getLabourService($db);
+		$labourServices = self::getLabourServices($db, array_column($labour, 'fk_labour_service'));
+		foreach ($labour as $obj) {
+			$service = ((int) $obj->fk_labour_service > 0 ? ($labourServices[(int) $obj->fk_labour_service] ?? null) : $defaultLabour);
+			$rate = ($obj->labour_rate !== null ? (float) $obj->labour_rate : ($service && $service['cost'] > 0 ? $service['cost'] : self::getLabourRate($db, (int) $obj->fk_user_creat)));
+			$amount = (int) $obj->minutes / 60 * $rate;
+			$sid = ($service ? $service['id'] : 0);
+			$cost['labour_services'][$sid]['minutes'] = ($cost['labour_services'][$sid]['minutes'] ?? 0) + (int) $obj->minutes;
+			$cost['labour_services'][$sid]['cost'] = ($cost['labour_services'][$sid]['cost'] ?? 0.0) + $amount;
+			$cost['labour'] += $amount;
+			$cost['labour_minutes'] += (int) $obj->minutes;
+			$cost['outputs'][(int) $obj->fk_output] = ($cost['outputs'][(int) $obj->fk_output] ?? 0.0) + $amount;
+		}
 
 		// Material, at the average cost stored when it was posted
 		$sql = "SELECT c.kind, c.fk_output, SUM(c.qty * COALESCE(c.unit_cost, 0)) as amount FROM ".$p."designtrace_jobconsumption as c";
@@ -228,7 +407,7 @@ class DesignTraceJobCost
 			$rate = ($rates[$rid] ?? 0.0);
 			$cost['machines'][$rid] = array('minutes' => $row['minutes'], 'planned' => $row['planned'], 'rate' => $rate, 'cost' => $row['minutes'] / 60 * $rate);
 		}
-		$cost['total'] = $cost['material_used'] + $cost['material_waste'] + $cost['machine'];
+		$cost['total'] = $cost['material_used'] + $cost['material_waste'] + $cost['machine'] + $cost['labour'];
 		return $cost;
 	}
 
@@ -410,30 +589,12 @@ class DesignTraceJobCost
 		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
 		self::$error = '';
 		$db = $job->db;
-		if ((int) $job->job_type !== Job::TYPE_ORDER || ((int) $job->fk_commande <= 0 && (int) $job->fk_propal <= 0)) {
-			return self::fail($langs->trans('ErrorJobMachineLinesNoDocument'));
+		$doc = self::loadDraftDocument($user, $job);
+		if (!is_object($doc)) {
+			return -1;
 		}
-		if ((int) $job->fk_commande > 0) {
-			require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
-			$doc = new Commande($db);
-			$docid = (int) $job->fk_commande;
-			$right = $user->hasRight('commande', 'creer');
-		} else {
-			require_once DOL_DOCUMENT_ROOT.'/comm/propal/class/propal.class.php';
-			$doc = new Propal($db);
-			$docid = (int) $job->fk_propal;
-			$right = $user->hasRight('propal', 'creer');
-		}
-		if (!$user->hasRight('designtrace', 'job', 'write') || !$right) {
-			return self::fail($langs->trans('NotEnoughPermissions'));
-		}
-		if ($doc->fetch($docid) <= 0) {
-			return self::fail($langs->trans('ErrorRecordNotFound'));
-		}
-		if ((int) $doc->status !== 0) {
-			return self::fail($langs->trans('ErrorJobMachineLinesNotDraft', $doc->ref));
-		}
-		$charges = self::getMachineCharges($job);
+		$docid = (int) $doc->id;
+		$charges = self::getTimeCharges($job);
 		$element = $doc->element;
 		$table = ($element === 'propal' ? 'propaldet' : 'commandedet');
 		$fk = ($element === 'propal' ? 'fk_propal' : 'fk_commande');
@@ -463,7 +624,7 @@ class DesignTraceJobCost
 			$done++;
 		}
 		foreach ($charges as $rid => $charge) {
-			$desc = $langs->transnoentities('JobMachineLine', self::machineRef($db, $rid), $charge['minutes']);
+			$desc = ((int) $rid < 0 ? $langs->transnoentities('JobLabourLine', $charge['service']['label'], $job->ref, $charge['minutes']) : $langs->transnoentities('JobMachineLine', self::machineRef($db, $rid), $charge['minutes']));
 			$lineid = (int) ($existing[$rid]['line'] ?? 0);
 			if ($lineid > 0) {
 				// Keep the line's price, discount and tax (staff may have changed them): the hours and text follow the plan
@@ -494,6 +655,232 @@ class DesignTraceJobCost
 		}
 		$db->commit();
 		return $done;
+	}
+
+	/**
+	 * The job's draft order, else its draft quote, that lines can be written to by this user
+	 *
+	 * @param	User	$user	User (job write, and create on the quote or order)
+	 * @param	Job		$job	Order job
+	 * @return	Propal|Commande|int<-1,-1>		-1 if KO (self::$error)
+	 */
+	private static function loadDraftDocument(User $user, $job)
+	{
+		global $langs;
+		$db = $job->db;
+		if ((int) $job->job_type !== Job::TYPE_ORDER || ((int) $job->fk_commande <= 0 && (int) $job->fk_propal <= 0)) {
+			return self::fail($langs->trans('ErrorJobMachineLinesNoDocument'));
+		}
+		if ((int) $job->fk_commande > 0) {
+			require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
+			$doc = new Commande($db);
+			$docid = (int) $job->fk_commande;
+			$right = $user->hasRight('commande', 'creer');
+		} else {
+			require_once DOL_DOCUMENT_ROOT.'/comm/propal/class/propal.class.php';
+			$doc = new Propal($db);
+			$docid = (int) $job->fk_propal;
+			$right = $user->hasRight('propal', 'creer');
+		}
+		if (!$user->hasRight('designtrace', 'job', 'write') || !$right) {
+			return self::fail($langs->trans('NotEnoughPermissions'));
+		}
+		if ($doc->fetch($docid) <= 0) {
+			return self::fail($langs->trans('ErrorRecordNotFound'));
+		}
+		if ((int) $doc->status !== 0) {
+			return self::fail($langs->trans('ErrorJobMachineLinesNotDraft', $doc->ref));
+		}
+		return $doc;
+	}
+
+	/*
+	 * Estimate (suggested price)
+	 */
+
+	/**
+	 * What the job should cost and sell for, from its route: per step, planned materials at their cost (average cost,
+	 * else cost price), planned machine minutes at the machine's hourly rate and planned labour minutes at the default
+	 * labour rate, all scaled by the runs it is expected to take (1 / (1 - the machine's failure rate over the last 12
+	 * months), failures counted as fully lost). Price: machine and labour time at their services' prices for the
+	 * customer, materials at their sale price for the customer (price levels, customer prices), anything without a
+	 * price (a material not for sale, a machine or labour without a service) at cost + DESIGNTRACE_JOB_MARKUP %. Time already on its own line of the job's quote or
+	 * order ("Add machine and labour time") is left out of the price, so it is not charged twice.
+	 *
+	 * @param	Job		$job	Job
+	 * @return	array{markup:float,separate:int[],outputs:array<int,array{qty:float,material:float,machine:float,labour:float,allowance:float,cost:float,price:float,unit_price:float}>,total:array{cost:float,allowance:float,price:float}}
+	 */
+	public static function getEstimate($job)
+	{
+		$db = $job->db;
+		$p = $db->prefix();
+		$markup = (float) price2num(getDolGlobalString('DESIGNTRACE_JOB_MARKUP', '0'));
+		$estimate = array('markup' => $markup, 'separate' => array(), 'outputs' => array(), 'total' => array('cost' => 0.0, 'allowance' => 0.0, 'price' => 0.0));
+		$outputs = $job->fetchOutputs();
+		if (!$outputs) {
+			return $estimate;
+		}
+		foreach ($outputs as $output) {
+			$estimate['outputs'][(int) $output->id] = array('qty' => (float) $output->qty, 'material' => 0.0, 'machine' => 0.0, 'labour' => 0.0, 'allowance' => 0.0, 'cost' => 0.0, 'price' => 0.0, 'unit_price' => 0.0);
+		}
+
+		$steps = array();
+		$sql = "SELECT s.rowid, s.fk_output, s.fk_resource, s.planned_minutes, s.labour_minutes, s.fk_labour_service FROM ".$p."designtrace_jobstep as s";
+		$sql .= " INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output WHERE o.fk_job = ".((int) $job->id)." AND s.status <> ".JobStep::STATUS_SKIPPED;
+		$resql = $db->query($sql);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$steps[(int) $obj->rowid] = array('output' => (int) $obj->fk_output, 'resource' => (int) $obj->fk_resource, 'machine_min' => (int) $obj->planned_minutes, 'labour_min' => (int) $obj->labour_minutes, 'labour_service' => (int) $obj->fk_labour_service, 'material' => 0.0, 'material_price' => 0.0);
+		}
+		if (!$steps) {
+			return $estimate;
+		}
+		// Materials: cost at the average cost (else cost price), price at their sale price for the customer (price
+		// levels, customer prices), else cost + markup
+		$factor = 1 + $markup / 100;
+		$sql = "SELECT m.fk_step, m.fk_product, m.qty_planned, pr.pmp, pr.cost_price, pr.price FROM ".$p."designtrace_jobmaterial as m LEFT JOIN ".$p."product as pr ON pr.rowid = m.fk_product";
+		$sql .= " WHERE m.fk_step IN (".$db->sanitize(implode(',', array_keys($steps))).")";
+		$resql = $db->query($sql);
+		$materials = array();
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$materials[] = $obj;
+		}
+		$sale = array();
+		foreach ($materials as $obj) {
+			if ((int) $obj->fk_product > 0 && !isset($sale[(int) $obj->fk_product])) {
+				$sale[(int) $obj->fk_product] = array('id' => (int) $obj->fk_product, 'ref' => '', 'label' => '', 'price' => (float) $obj->price);
+			}
+		}
+		$sale = self::applyCustomerPrices($db, $sale, (int) $job->fk_soc);
+		foreach ($materials as $obj) {
+			$unit = ((float) $obj->pmp > 0 ? (float) $obj->pmp : (float) $obj->cost_price);
+			$price = (float) ($sale[(int) $obj->fk_product]['price'] ?? 0.0);
+			$steps[(int) $obj->fk_step]['material'] += (float) $obj->qty_planned * $unit;
+			$steps[(int) $obj->fk_step]['material_price'] += (float) $obj->qty_planned * ($price > 0 ? $price : $unit * $factor);
+		}
+
+		// Failure rates of the machines over the last 12 months
+		dol_include_once('/designtrace/class/jobprogress.class.php');
+		$now = dol_now();
+		$failure = array();
+		foreach (DesignTraceJobProgress::fetchEstimatorStats($db, dol_time_plus_duree($now, -12, 'm'), $now)['machines'] as $m) {
+			if ($m['failure_rate'] !== null) {
+				$failure[(int) $m['resource_id']] = min(0.9, (float) $m['failure_rate']);
+			}
+		}
+		$resources = array_values(array_filter(array_unique(array_column($steps, 'resource'))));
+		$rates = self::getMachineRates($db, $resources);
+		$services = self::applyCustomerPrices($db, self::getMachineServices($db, $resources), (int) $job->fk_soc);
+		// Labour services: the step's own, else the default one; costed at their cost price, else the default labour
+		// rate, and priced for the customer
+		$labourRate = self::getLabourRate($db);
+		$defaultLabour = self::getLabourService($db);
+		foreach ($steps as $sid => $s) {
+			if ($s['labour_service'] <= 0) {
+				$steps[$sid]['labour_service'] = ($defaultLabour ? $defaultLabour['id'] : 0);
+			}
+		}
+		$labourCosts = self::getLabourServices($db, array_column($steps, 'labour_service'));
+		$labourPrices = self::applyCustomerPrices($db, $labourCosts, (int) $job->fk_soc);
+		// Time billed on its own lines of the job's current document (lines still there: one deleted by hand is not billed)
+		$onOrder = ((int) $job->fk_commande > 0);
+		$sql = "SELECT DISTINCT l.fk_resource FROM ".$p."designtrace_jobdocline as l";
+		$sql .= " INNER JOIN ".$p.($onOrder ? "commandedet" : "propaldet")." as d ON d.rowid = l.fk_line AND d.".($onOrder ? "fk_commande = ".((int) $job->fk_commande) : "fk_propal = ".((int) $job->fk_propal));
+		$sql .= " WHERE l.fk_job = ".((int) $job->id)." AND l.element = '".($onOrder ? 'commande' : 'propal')."'";
+		$resql = $db->query($sql);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$estimate['separate'][] = (int) $obj->fk_resource;
+		}
+
+		foreach ($steps as $s) {
+			$runs = 1 / (1 - ($failure[$s['resource']] ?? 0.0));
+			$machineCost = $s['machine_min'] / 60 * ($s['resource'] > 0 ? (float) ($rates[$s['resource']] ?? 0.0) : 0.0);
+			$labour = $labourCosts[$s['labour_service']] ?? null;
+			$labourCost = $s['labour_min'] / 60 * ($labour && $labour['cost'] > 0 ? $labour['cost'] : $labourRate);
+			$runCost = $s['material'] + $machineCost + $labourCost;
+			$price = $s['material_price'] * $runs;
+			if ($s['resource'] > 0 && isset($services[$s['resource']])) {
+				$price += (in_array($s['resource'], $estimate['separate'], true) ? 0.0 : $s['machine_min'] / 60 * $runs * $services[$s['resource']]['price']);
+			} else {
+				$price += $machineCost * $runs * $factor;
+			}
+			if ($labour && ($labourPrices[$s['labour_service']]['price'] ?? 0) > 0) {
+				$price += (in_array(self::labourKey($s['labour_service']), $estimate['separate'], true) ? 0.0 : $s['labour_min'] / 60 * $runs * $labourPrices[$s['labour_service']]['price']);
+			} else {
+				$price += $labourCost * $runs * $factor;
+			}
+			$o = &$estimate['outputs'][$s['output']];
+			$o['material'] += $s['material'] * $runs;
+			$o['machine'] += $machineCost * $runs;
+			$o['labour'] += $labourCost * $runs;
+			$o['allowance'] += $runCost * ($runs - 1);
+			$o['cost'] += $runCost * $runs;
+			$o['price'] += $price;
+			unset($o);
+		}
+		foreach ($estimate['outputs'] as $oid => $o) {
+			$estimate['outputs'][$oid]['price'] = round($o['price'], 2);
+			$estimate['outputs'][$oid]['unit_price'] = ($o['qty'] > 0 ? round($o['price'] / $o['qty'], 2) : 0.0);
+			$estimate['total']['cost'] += $o['cost'];
+			$estimate['total']['allowance'] += $o['allowance'];
+			$estimate['total']['price'] += round($o['price'], 2);
+		}
+		return $estimate;
+	}
+
+	/**
+	 * Put an output's suggested unit price on the quote or order line it makes (draft only): the line keeps its
+	 * quantity, discount, tax, description and everything else
+	 *
+	 * @param	User		$user		User (job write, and create on the quote or order)
+	 * @param	Job			$job		Order job
+	 * @param	int			$outputid	Output of kind quote line (job on its quote) or order line
+	 * @return	int						1 if OK, <0 if KO (self::$error)
+	 */
+	public static function applySuggestedPrice(User $user, $job, $outputid)
+	{
+		global $langs;
+		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
+		self::$error = '';
+		$db = $job->db;
+		$doc = self::loadDraftDocument($user, $job);
+		if (!is_object($doc)) {
+			return -1;
+		}
+		$onQuote = ($doc->element === 'propal');
+		$output = null;
+		foreach ($job->fetchOutputs() as $o) {
+			if ((int) $o->id === (int) $outputid) {
+				$output = $o;
+			}
+		}
+		$lineid = ($output ? (int) ($onQuote ? $output->fk_propaldet : $output->fk_commandedet) : 0);
+		if (!$output || (int) $output->kind !== ($onQuote ? JobOutput::KIND_QUOTE_LINE : JobOutput::KIND_ORDER_LINE) || $lineid <= 0) {
+			return self::fail($langs->trans('ErrorJobPriceNoLine'));
+		}
+		$estimate = self::getEstimate($job);
+		$unit = (float) ($estimate['outputs'][(int) $output->id]['unit_price'] ?? 0);
+		if ($unit <= 0) {
+			return self::fail($langs->trans('ErrorJobPriceNothing'));
+		}
+		$table = ($onQuote ? 'propaldet' : 'commandedet');
+		$fk = ($onQuote ? 'fk_propal' : 'fk_commande');
+		$sql = "SELECT description, label, qty, remise_percent, tva_tx, vat_src_code, localtax1_tx, localtax2_tx, info_bits, product_type, fk_parent_line, special_code,";
+		$sql .= " fk_product_fournisseur_price, buy_price_ht, date_start, date_end, fk_unit FROM ".$db->prefix().$table." WHERE rowid = ".$lineid." AND ".$fk." = ".((int) $doc->id);
+		$resql = $db->query($sql);
+		$line = ($resql ? $db->fetch_object($resql) : null);
+		if (!$line) {
+			return self::fail($langs->trans('ErrorJobPriceNoLine'));
+		}
+		$vat = (string) $line->tva_tx.((string) $line->vat_src_code !== '' ? ' ('.$line->vat_src_code.')' : '');
+		if ($onQuote) {
+			$result = $doc->updateline($lineid, $unit, (float) $line->qty, (float) $line->remise_percent, $vat, (float) $line->localtax1_tx, (float) $line->localtax2_tx, (string) $line->description, 'HT', (int) $line->info_bits, (int) $line->special_code, (int) $line->fk_parent_line, 0, (int) $line->fk_product_fournisseur_price, (float) $line->buy_price_ht, (string) $line->label, (int) $line->product_type, $db->jdate($line->date_start), $db->jdate($line->date_end), array(), ($line->fk_unit === null ? null : (int) $line->fk_unit));
+		} else {
+			$result = $doc->updateline($lineid, (string) $line->description, $unit, (float) $line->qty, (float) $line->remise_percent, $vat, (float) $line->localtax1_tx, (float) $line->localtax2_tx, 'HT', (int) $line->info_bits, $db->jdate($line->date_start), $db->jdate($line->date_end), (int) $line->product_type, (int) $line->fk_parent_line, 0, (int) $line->fk_product_fournisseur_price, (float) $line->buy_price_ht, (string) $line->label, (int) $line->special_code, array(), ($line->fk_unit === null ? null : (int) $line->fk_unit));
+		}
+		if ($result <= 0) {
+			return self::fail($doc->error ?: $langs->trans('Error'));
+		}
+		return 1;
 	}
 
 	/**
@@ -593,6 +980,12 @@ class DesignTraceJobCost
 			$actual[(int) $obj->fk_product] = (float) $obj->qty;
 		}
 		require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
+		// Sale prices for this customer (price levels, customer prices), as the estimate and machine time use
+		$sale = array();
+		foreach (array_keys($actual) as $pid) {
+			$sale[$pid] = array('id' => (int) $pid, 'ref' => '', 'label' => '', 'price' => 0.0);
+		}
+		$sale = self::applyCustomerPrices($db, $sale, (int) $job->fk_soc);
 		foreach ($actual as $pid => $qty) {
 			$key = self::chargeKey(self::KIND_MATERIAL, $pid);
 			$over = round($qty - ($planned[$pid] ?? 0.0) - ($decided[$key] ?? 0.0), 4);
@@ -601,7 +994,8 @@ class DesignTraceJobCost
 			}
 			$product = new Product($db);
 			$product->fetch($pid);
-			$price = ((float) $product->price > 0 ? (float) $product->price : (float) $product->pmp);
+			$customerPrice = (float) ($sale[$pid]['price'] ?? 0.0);
+			$price = ($customerPrice > 0 ? $customerPrice : ((float) $product->price > 0 ? (float) $product->price : (float) $product->pmp));
 			$suggestions[$key] = array('key' => $key, 'kind' => self::KIND_MATERIAL, 'fk_product' => $pid, 'fk_resource' => 0, 'qty' => $over,
 				'planned' => ($planned[$pid] ?? 0.0), 'actual' => $qty, 'unit_price' => $price,
 				'label' => $langs->trans('JobChargeMaterial', $job->ref, $product->ref.' '.$product->label));

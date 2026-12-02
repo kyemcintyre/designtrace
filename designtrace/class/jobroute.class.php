@@ -68,15 +68,15 @@ class DesignTraceJobRoute
 	 *
 	 * @param	DoliDB	$db			Database handler
 	 * @param	int		$templateid	Template
-	 * @return	array<int,array{label:string,type:int,fk_resource:int,planned_minutes:?int,materials:array<int,array{fk_product:int,qty_planned:float,serial_required:int,reserve:int,note:string}>}>
+	 * @return	array<int,array{label:string,type:int,fk_resource:int,planned_minutes:?int,labour_minutes:?int,fk_labour_service:int,materials:array<int,array{fk_product:int,qty_planned:float,serial_required:int,reserve:int,note:string}>}>
 	 */
 	public static function fetchTemplateSteps($db, $templateid)
 	{
 		$p = $db->prefix();
 		$steps = array();
-		$resql = $db->query("SELECT rowid, label, type, fk_resource, planned_minutes FROM ".$p."designtrace_jobtemplatestep WHERE fk_template = ".((int) $templateid)." ORDER BY position, rowid");
+		$resql = $db->query("SELECT rowid, label, type, fk_resource, planned_minutes, labour_minutes, fk_labour_service FROM ".$p."designtrace_jobtemplatestep WHERE fk_template = ".((int) $templateid)." ORDER BY position, rowid");
 		while ($resql && ($obj = $db->fetch_object($resql))) {
-			$steps[(int) $obj->rowid] = array('label' => (string) $obj->label, 'type' => (int) $obj->type, 'fk_resource' => (int) $obj->fk_resource, 'planned_minutes' => ($obj->planned_minutes === null ? null : (int) $obj->planned_minutes), 'materials' => array());
+			$steps[(int) $obj->rowid] = array('label' => (string) $obj->label, 'type' => (int) $obj->type, 'fk_resource' => (int) $obj->fk_resource, 'planned_minutes' => ($obj->planned_minutes === null ? null : (int) $obj->planned_minutes), 'labour_minutes' => ($obj->labour_minutes === null ? null : (int) $obj->labour_minutes), 'fk_labour_service' => (int) $obj->fk_labour_service, 'materials' => array());
 		}
 		if ($steps) {
 			$resql = $db->query("SELECT fk_templatestep, fk_product, qty_planned, serial_required, reserve, note FROM ".$p."designtrace_jobtemplatematerial WHERE fk_templatestep IN (".implode(',', array_keys($steps)).") ORDER BY rowid");
@@ -120,8 +120,10 @@ class DesignTraceJobRoute
 		$templateid = (int) $db->last_insert_id($p.'designtrace_jobtemplate');
 		$pos = 0;
 		foreach ($steps as $step) {
-			$sql = "INSERT INTO ".$p."designtrace_jobtemplatestep (fk_template, position, label, type, fk_resource, planned_minutes) VALUES (".$templateid.", ".(++$pos).", '".$db->escape((string) $step->label)."', ".((int) $step->type);
-			$sql .= ", ".(!empty($step->fk_resource) ? (int) $step->fk_resource : 'NULL').", ".($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : 'NULL').")";
+			$sql = "INSERT INTO ".$p."designtrace_jobtemplatestep (fk_template, position, label, type, fk_resource, planned_minutes, labour_minutes, fk_labour_service) VALUES (".$templateid.", ".(++$pos).", '".$db->escape((string) $step->label)."', ".((int) $step->type);
+			$sql .= ", ".(!empty($step->fk_resource) ? (int) $step->fk_resource : 'NULL').", ".($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : 'NULL');
+			$sql .= ", ".($step->labour_minutes !== null && $step->labour_minutes !== '' ? (int) $step->labour_minutes : 'NULL');
+			$sql .= ", ".((int) $step->fk_labour_service > 0 ? (int) $step->fk_labour_service : 'NULL').")";
 			if (!$db->query($sql)) {
 				$db->rollback();
 				return self::fail($job, $db->lasterror());
@@ -243,7 +245,7 @@ class DesignTraceJobRoute
 				foreach ($source->fetchMaterials($step) as $m) {
 					$materials[] = array('fk_product' => (int) $m->fk_product, 'qty_planned' => (float) $m->qty_planned, 'serial_required' => (int) $m->serial_required, 'reserve' => (int) $m->reserve, 'note' => (string) $m->note);
 				}
-				$steps[] = array('label' => (string) $step->label, 'type' => (int) $step->type, 'fk_resource' => (int) $step->fk_resource, 'planned_minutes' => ($step->planned_minutes === null || $step->planned_minutes === '' ? null : (int) $step->planned_minutes), 'materials' => $materials);
+				$steps[] = array('label' => (string) $step->label, 'type' => (int) $step->type, 'fk_resource' => (int) $step->fk_resource, 'planned_minutes' => ($step->planned_minutes === null || $step->planned_minutes === '' ? null : (int) $step->planned_minutes), 'labour_minutes' => ($step->labour_minutes === null || $step->labour_minutes === '' ? null : (int) $step->labour_minutes), 'fk_labour_service' => (int) $step->fk_labour_service, 'materials' => $materials);
 			}
 			if ($steps) {
 				if (self::addSteps($user, $job, $output, $steps) < 0) {
@@ -521,7 +523,7 @@ class DesignTraceJobRoute
 	{
 		$n = 0;
 		foreach ($steps as $s) {
-			$step = $job->addStep($user, $output, $s['label'], $s['type'], $s['fk_resource'], $s['planned_minutes']);
+			$step = $job->addStep($user, $output, $s['label'], $s['type'], $s['fk_resource'], $s['planned_minutes'], $s['labour_minutes'] ?? null, $s['fk_labour_service'] ?? 0);
 			if (!is_object($step)) {
 				return -1;
 			}

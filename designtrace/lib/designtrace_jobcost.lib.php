@@ -35,6 +35,14 @@ dol_include_once('/designtrace/class/jobcost.class.php');
 function designtraceDoJobCostActions($action, $job, $user)
 {
 	global $langs;
+	if ($action === 'applyprice') {
+		if (DesignTraceJobCost::applySuggestedPrice($user, $job, GETPOSTINT('outputid')) > 0) {
+			setEventMessages($langs->trans('JobPriceApplied'), null, 'mesgs');
+		} else {
+			setEventMessages(DesignTraceJobCost::$error, null, 'errors');
+		}
+		return true;
+	}
 	if ($action === 'syncmachinelines') {
 		$result = DesignTraceJobCost::syncMachineLines($user, $job);
 		if ($result > 0) {
@@ -108,6 +116,9 @@ function designtracePrintJobCost($job, $user)
 	if ($unassigned > 0) {
 		print '<tr class="oddeven"><td>'.$langs->trans('JobCostNoMachine', (int) $unassigned).'</td><td class="right">'.$money(0).'</td></tr>';
 	}
+	if ($cost['labour_minutes'] > 0) {
+		print '<tr class="oddeven"><td>'.$langs->trans('JobCostLabour', (int) $cost['labour_minutes']).'</td><td class="right">'.$money($cost['labour']).'</td></tr>';
+	}
 	print '<tr class="liste_total"><td>'.$langs->trans('JobCostTotal').'</td><td class="right">'.$money($cost['total']).'</td></tr>';
 	if (!$billable) {
 		print '<tr class="oddeven"><td colspan="2"><span class="opacitymedium">'.$langs->trans((int) $job->job_type === Job::TYPE_REWORK ? 'JobCostWarranty' : 'JobCostNotBilled').'</span></td></tr>';
@@ -124,18 +135,21 @@ function designtracePrintJobCost($job, $user)
 	}
 	print '</table></div>';
 
-	// Machine time charged with each machine's service (planned minutes) against what it actually cost
-	$charges = DesignTraceJobCost::getMachineCharges($job);
+	// Machine and labour time charged with their services (planned minutes) against what it actually cost
+	$charges = DesignTraceJobCost::getTimeCharges($job);
 	if ($charges && $billable) {
 		print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
 		print '<tr class="liste_titre"><td>'.$langs->trans('JobMachineTime').'</td><td>'.$langs->trans('Service').'</td><td class="right">'.$langs->trans('JobChargedHours').'</td>';
 		print '<td class="right">'.$langs->trans('JobCharged').'</td><td class="right">'.$langs->trans('JobActualCost').'</td><td class="right">'.$langs->trans('Margin').'</td></tr>';
 		foreach ($charges as $rid => $charge) {
-			$actual = (float) ($cost['machines'][$rid]['cost'] ?? 0.0);
-			print '<tr class="oddeven"><td>'.dol_escape_htmltag(DesignTraceJobCost::machineRef($db, (int) $rid)).'</td>';
+			$isLabour = ((int) $rid < 0);
+			$row = ($isLabour ? ($cost['labour_services'][-(int) $rid] ?? array()) : ($cost['machines'][$rid] ?? array()));
+			$actual = (float) ($row['cost'] ?? 0.0);
+			$actualMinutes = (int) ($row['minutes'] ?? 0);
+			print '<tr class="oddeven"><td>'.($isLabour ? $langs->trans('JobLabour') : dol_escape_htmltag(DesignTraceJobCost::machineRef($db, (int) $rid))).'</td>';
 			print '<td>'.dol_escape_htmltag($charge['service']['ref']).' <span class="opacitymedium">'.$langs->trans('JobCostRate', $money($charge['service']['price'])).'</span></td>';
 			print '<td class="right">'.price2num($charge['hours']).' h</td><td class="right">'.$money($charge['amount']).'</td>';
-			print '<td class="right">'.$money($actual).' <span class="opacitymedium">('.((int) ($cost['machines'][$rid]['minutes'] ?? 0)).' min)</span></td>';
+			print '<td class="right">'.$money($actual).' <span class="opacitymedium">('.$actualMinutes.' min)</span></td>';
 			print '<td class="right'.($charge['amount'] - $actual < 0 ? ' error' : '').'">'.$money($charge['amount'] - $actual).'</td></tr>';
 		}
 		print '</table></div>';
@@ -152,6 +166,8 @@ function designtracePrintJobCost($job, $user)
 			print '</div>';
 		}
 	}
+
+	designtracePrintJobEstimate($job, $user);
 
 	// Cost per good unit of each output
 	$units = DesignTraceJobCost::getUnitCosts($job);
@@ -327,4 +343,62 @@ function designtraceJobMachineDocument($job)
 	$resql = $job->db->query("SELECT ref, fk_statut FROM ".$job->db->prefix().$table." WHERE rowid = ".$id);
 	$obj = ($resql ? $job->db->fetch_object($resql) : null);
 	return array('ref' => ($obj ? (string) $obj->ref : ''), 'draft' => ($obj && (int) $obj->fk_statut === 0));
+}
+
+/**
+ * Estimate block: cost and suggested price of each output from its route, with a button to put the unit price on the
+ * quote or order line it makes (draft documents)
+ *
+ * @param	Job		$job	Job
+ * @param	User	$user	User
+ * @return	void
+ */
+function designtracePrintJobEstimate($job, $user)
+{
+	global $langs, $conf;
+	if (!DesignTraceJobCost::isBillable($job)) {
+		return;
+	}
+	$estimate = DesignTraceJobCost::getEstimate($job);
+	if ($estimate['total']['cost'] <= 0 && $estimate['total']['price'] <= 0) {
+		return;
+	}
+	$money = function ($amount) use ($langs, $conf) {
+		return price((float) $amount, 0, $langs, 1, -1, -1, $conf->currency);
+	};
+	$docref = designtraceJobMachineDocument($job);
+	$canApply = ($docref['draft'] && $user->hasRight('designtrace', 'job', 'write'));
+	$onQuote = ((int) $job->fk_commande <= 0);
+	$lineKind = ($onQuote ? JobOutput::KIND_QUOTE_LINE : JobOutput::KIND_ORDER_LINE);
+
+	print load_fiche_titre($langs->trans('JobEstimate'), '', 'fa-calculator');
+	print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
+	print '<tr class="liste_titre"><td>'.$langs->trans('JobOutputs').'</td><td class="right">'.$langs->trans('Qty').'</td>';
+	print '<td class="right">'.$langs->trans('JobEstimateMaterial').'</td><td class="right">'.$langs->trans('JobMachineTime').'</td><td class="right">'.$langs->trans('JobLabour').'</td>';
+	print '<td class="right">'.$langs->trans('JobEstimateAllowance').'</td><td class="right">'.$langs->trans('JobEstimateCost').'</td>';
+	print '<td class="right">'.$langs->trans('JobSuggestedPrice').'</td><td class="right">'.$langs->trans('JobSuggestedUnitPrice').'</td><td></td></tr>';
+	foreach ($job->fetchOutputs() as $output) {
+		$e = $estimate['outputs'][(int) $output->id] ?? null;
+		if (!$e) {
+			continue;
+		}
+		print '<tr class="oddeven"><td>'.dol_escape_htmltag($job->getOutputLabel($output, $user)).'</td><td class="right">'.price2num($e['qty']).'</td>';
+		print '<td class="right">'.$money($e['material']).'</td><td class="right">'.$money($e['machine']).'</td><td class="right">'.$money($e['labour']).'</td>';
+		print '<td class="right">'.$money($e['allowance']).'</td><td class="right">'.$money($e['cost']).'</td>';
+		print '<td class="right"><strong>'.$money($e['price']).'</strong></td><td class="right">'.$money($e['unit_price']).'</td><td class="right">';
+		if ($canApply && (int) $output->kind === $lineKind && $e['unit_price'] > 0) {
+			print '<form method="POST" action="'.dol_buildpath('/designtrace/job_card.php', 1).'?id='.((int) $job->id).'" class="inline-block">';
+			print '<input type="hidden" name="token" value="'.newToken().'"><input type="hidden" name="action" value="applyprice"><input type="hidden" name="outputid" value="'.((int) $output->id).'">';
+			print '<input type="submit" class="button smallpaddingimp" value="'.dol_escape_htmltag($langs->trans('JobApplyPrice', $docref['ref'])).'"></form>';
+		}
+		print '</td></tr>';
+	}
+	print '<tr class="liste_total"><td colspan="5">'.$langs->trans('Total').'</td><td class="right">'.$money($estimate['total']['allowance']).'</td>';
+	print '<td class="right">'.$money($estimate['total']['cost']).'</td><td class="right">'.$money($estimate['total']['price']).'</td><td></td><td></td></tr>';
+	print '</table></div>';
+	$notes = array($langs->trans('JobEstimateHelp', price2num($estimate['markup'])));
+	if ($estimate['separate']) {
+		$notes[] = $langs->trans('JobEstimateSeparate');
+	}
+	print '<div class="opacitymedium paddingbottom">'.implode(' ', $notes).'</div>';
 }

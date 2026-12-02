@@ -287,8 +287,7 @@ All three objects have `entity` (multicompany) and extrafields, and ref unique p
   menu): filters and CSV export (`action=exportcsv` + token).
 - Not yet: acceptance tied to Dolibarr's own online quote signature (customers accept on the
   Design files page or through the API); per-design "optional" licence permissions (make a variant
-  template); linking from the document side (only from the revision, plus "Create design");
-  components on the project overview.
+  template); linking from the document side (only from the revision, plus "Create design").
 - **Ownership and confidential** (phase 7): Design `ownership` 1 customer / 2 workshop (default) /
   3 shared; workshop-owned never delivers source files, whatever the licence
   (`Design::ownershipAllowsSource()`, used by `allowsSourceFiles()`). `confidential`: only the
@@ -339,13 +338,22 @@ All three objects have `entity` (multicompany) and extrafields, and ref unique p
   `llx_designtrace_time` only maps lines to the object (`fk_design` for the roll-up). Needs right
   `projet time` (or all/creer); delete by the author until invoiced. Rates are Dolibarr's (service
   chosen when invoicing time, or one task per rate).
+- **Project overview** (hook context `projectOverview`): `completeListOfReferent` adds designs, components and production
+  jobs of the project (by `fk_project`, no amounts: `printOverviewProfit` keeps them out of the profit table),
+  `getElementList` hides confidential designs and their components from users who cannot see them. Listed only:
+  `exclude_select_element` keeps core's "link an existing element" select off them.
+- **Web portal 3D viewer**: "View in 3D" next to STL, OBJ and 3MF files (`DesignTraceClientAccess::isPortalViewable()`) on
+  the Design files page opens `action=viewer`, which loads `js/viewer3d.min.js` (three.js r187 + loaders, MIT, bundled with
+  esbuild from `build/viewer3d/`: `npm install && npm run build` there; the folder is not shipped). It fetches the file from
+  `action=view` (same access checks as a download, served inline, logged with channel `viewer`; S3 files redirect to a
+  presigned URL, so the bucket must allow the portal's origin in its CORS rules). STEP/IGES stay download only.
 - **3D viewer**: `GET .../files/{fileid}/link?purpose=view` (3D formats only): signed with the view
   flag, served inline, `Access-Control-Allow-Origin` for `DESIGNTRACE_VIEWER_ORIGINS`, logged with
-  channel `viewer`. No viewer inside Dolibarr's Web portal.
+  channel `viewer` (for the My workshop viewer; Dolibarr's Web portal has its own, above).
 - Print settings (layer height... filament) were removed: MRP data, kept in the slicer project.
 - Not yet: per-type prefix settings (prefixes are fixed in the standard rules; the generated
-  "advanced" mask rules ignore type); release gated on customer approval of a proof; a 3D viewer
-  in Dolibarr's Web portal; designs tied to tasks (time uses the design's default task).
+  "advanced" mask rules ignore type); release gated on customer approval of a proof; STEP/IGES in
+  the Web portal's viewer (download only); designs tied to tasks (time uses the design's default task).
 
 ## Customer design library (issue #1, all 4 phases built)
 
@@ -510,7 +518,8 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
 - `Job` (`class/job.class.php`, `llx_designtrace_job`): `job_type` 1 order (needs a validated order, takes its customer and
   project) / 2 internal / 3 prototype / 4 rework (needs a ticket, `billable` 0 = warranty; only rework can be warranty),
   `stock_in` + `fk_warehouse`, `fk_source_job`. Draft `(PROVn)` → Ready (`setReady()`: every output has a step and a usable
-  revision; numbered `JOB-0001` by `mod_job_standard`, setting `DESIGNTRACE_JOB_ADDON`) → In progress (`start()`, also by
+  revision; numbered `JOB-0001` by `mod_job_standard`, or a mask of your own with `mod_job_advanced`
+  (`DESIGNTRACE_JOB_ADVANCED_MASK`, `{cccc}` = the job's customer), setting `DESIGNTRACE_JOB_ADDON`) → In progress (`start()`, also by
   starting a step or recording an attempt) → Done (`setDone()`: good qty >= qty on every output; `reopen()` back) → Closed;
   Cancelled from Draft/Ready/In progress. Only drafts are deleted. Never `origin` as a field name (core uses it).
 - Parts (`class/joblines.class.php`, changed only through `Job`): `JobOutput` (kind 1 order line of the job's order, qty from
@@ -592,7 +601,8 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   dismissed (rows in `jobcharge`). Approve and dismiss lock the job row (`SELECT ... FOR UPDATE`) before reading the
   overrun, so a double submit cannot bill twice. `isRateFieldMissing()` warns on the cost block and the machine queue
   when Resource was turned on after DesignTrace. `approveCharge()` (rights `job billinvoice` + `facture creer`, qty at most the
-  overrun, price editable: product sale price else PMP, machine rate per hour) adds a line to the draft invoice an earlier
+  overrun, price editable: the material's sale price for the customer (price level) else PMP, machine service else
+  rate per hour) adds a line to the draft invoice an earlier
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
   Block on the job card (drafts too). **Machine time charged with a service**: Resource extrafield
   `designtrace_billing_service` (a service product, its price per hour; created on activation) makes the machine's
@@ -603,7 +613,25 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   service line per machine to the job's order, else its quote, updates its hours and text, and deletes the lines of
   machines no longer charged (step moved, skipped, plan or service removed); lines are mapped in
   `llx_designtrace_jobdocline` and follow the job from the quote to the order (`moveMachineLines()`, only onto an order
-  line of the same service). Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
+  line of the same service).
+  **Labour**: step `labour_minutes` (planned hands-on minutes per run, any step type) and `fk_labour_service` (a Dolibarr
+  service, picked on the step form; empty = the default `DESIGNTRACE_LABOUR_SERVICE`, picked in the setup; an old
+  reference value still resolves; `addStep()` refuses anything but a service of the entity), both kept in route
+  templates; attempt `labour_minutes` (actual; empty = the plan). Cost = minutes × the service's **cost price**, else the
+  recording user's hourly rate (core `user.thm`), else `DESIGNTRACE_LABOUR_RATE` (`resolveLabour()`), **frozen on the
+  attempt** when recorded (`jobattempt.fk_labour_service`, `labour_rate`; older attempts without them are costed live); in `getCost()` (`labour`, `labour_minutes`, `labour_services` per service,
+  per output). Charged at the service's **sale price for the customer** (price level, customer prices): `getTimeCharges()` =
+  machine charges + one entry per labour service under `labourKey()` (minus the service id, also `jobdocline.fk_resource`),
+  so "Add machine and labour time" puts one line per labour service. No bill extra for labour overruns.
+  **Estimate** (`getEstimate()`, block "Estimate and suggested price" on billable jobs, drafts included): per step, planned
+  materials at PMP else cost price, machine minutes at the hourly rate, labour minutes at each step's labour service cost price (else the fallback rate), × expected
+  runs 1 / (1 − the machine's failure rate over 12 months, `fetchEstimatorStats()`, capped at 0.9); the extra is the failure
+  allowance. Price: machine/labour time at their services and materials at their sale price, all for the customer
+  (`applyCustomerPrices()`: price levels, customer prices; time left out when already on its own line of the job's
+  document, `separate`); anything without a price (material not for sale, machine/labour without a service) at cost +
+  `DESIGNTRACE_JOB_MARKUP` %. Kye's Dolibarr uses price levels (multiprices). "Set on <ref>" (`applySuggestedPrice()`, draft
+  quote/order, job write + create right) puts the unit price on the output's quote/order line, keeping everything else.
+  Settings under "Production jobs: labour and pricing". Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
   Done/Closed job with good parts of it). Tests: `JobCostTest`.
 - Machine queue (phase 6, `machine_queue.php`, `class/jobqueue.class.php` `DesignTraceJobQueue`,
   `lib/designtrace_jobqueue.lib.php`, `js/machinequeue.js`, `css/machinequeue.css`, column `jobstep.queue_position`):

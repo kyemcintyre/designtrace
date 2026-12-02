@@ -143,6 +143,7 @@ class modDesignTrace extends DolibarrModules
 				'webportal',	// Web portal: Design files menu entry and column on quote/order lists
 				'webportaldao',	// Web portal: registers the Design files page (initController)
 				'document',		// document.php: files of confidential designs
+				'projectOverview',	// Project overview: designs, components and production jobs of the project
 			),
 			/* END MODULEBUILDER HOOKSCONTEXTS */
 			// Set this to 1 if features of module are opened to external users

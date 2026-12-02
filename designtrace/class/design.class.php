@@ -870,6 +870,13 @@ class Design extends CommonObject
 			$num = (string) $this->ref;
 		}
 		$this->newref = $num;
+		if (empty($num)) {	// No number (numbering rule not set up): never validate without one
+			global $langs;
+			$langs->load('designtrace@designtrace');
+			$this->db->rollback();
+			$this->error = $langs->trans('ErrorDesignNumberingFailed').($this->error ? ' ('.$this->error.')' : '');
+			return -1;
+		}
 
 		if (!empty($num)) {
 			// Validate
@@ -1466,7 +1473,7 @@ class Design extends CommonObject
 				'@phan-var-force ModeleNumRefDesign $obj';
 				$numref = $obj->getNextValue($this);
 
-				if ($numref != '' && $numref != '-1') {
+				if (!empty($numref) && $numref != '-1') {	// A mask model returns 0 when no mask is set up
 					return $numref;
 				} else {
 					$this->error = $obj->error;

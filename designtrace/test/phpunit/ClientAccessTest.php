@@ -179,4 +179,15 @@ class ClientAccessTest extends DesignTraceTestCase
 		$origins = DesignTraceClientAccess::getViewerOrigins();
 		$this->assertContains('https://a.example', $origins);
 	}
+
+	public function testWhichFilesOpenInThePortalViewer()
+	{
+		foreach (array('stl', 'OBJ', '3mf') as $format) {
+			$this->assertTrue(DesignTraceClientAccess::isPortalViewable($format), $format);
+		}
+		foreach (array('step', 'iges', 'pdf') as $format) {
+			$this->assertFalse(DesignTraceClientAccess::isPortalViewable($format), $format.': download only');
+		}
+		$this->assertFileExists(dol_buildpath('/designtrace/js/viewer3d.min.js', 0), 'The bundled viewer ships with the module');
+	}
 }

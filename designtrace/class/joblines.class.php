@@ -212,6 +212,8 @@ class JobStep extends DesignTraceJobPart
 		"type" => array("type" => "integer", "label" => "JobStepType", "enabled" => "1", 'position' => 40, 'notnull' => 1, "visible" => "1", "default" => "1"),
 		"fk_resource" => array("type" => "integer", "label" => "JobMachine", "enabled" => "1", 'position' => 50, 'notnull' => 0, "visible" => "1"),
 		"planned_minutes" => array("type" => "integer", "label" => "JobPlannedMinutes", "enabled" => "1", 'position' => 60, 'notnull' => 0, "visible" => "1"),
+		"labour_minutes" => array("type" => "integer", "label" => "JobLabourMinutes", "enabled" => "1", 'position' => 65, 'notnull' => 0, "visible" => "1"),
+		"fk_labour_service" => array("type" => "integer:Product:product/class/product.class.php", "label" => "JobLabourService", "enabled" => "1", 'position' => 66, 'notnull' => 0, "visible" => "1"),
 		"status" => array("type" => "integer", "label" => "Status", "enabled" => "1", 'position' => 70, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"queue_position" => array("type" => "integer", "label" => "JobQueuePosition", "enabled" => "1", 'position' => 75, 'notnull' => 0, "visible" => "0"),
 		"date_start" => array("type" => "datetime", "label" => "DateStart", "enabled" => "1", 'position' => 80, 'notnull' => 0, "visible" => "1"),
@@ -227,6 +229,10 @@ class JobStep extends DesignTraceJobPart
 	public $type;
 	public $fk_resource;
 	public $planned_minutes;
+	/** @var ?int Planned hands-on minutes per run */
+	public $labour_minutes;
+	/** @var ?int Labour service (product), empty = DESIGNTRACE_LABOUR_SERVICE */
+	public $fk_labour_service;
 	public $status;
 	public $queue_position;
 	public $date_start;
@@ -329,6 +335,9 @@ class JobAttempt extends DesignTraceJobPart
 		"qty_good" => array("type" => "double(24,8)", "label" => "JobQtyGood", "enabled" => "1", 'position' => 50, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"qty_scrap" => array("type" => "double(24,8)", "label" => "JobQtyScrap", "enabled" => "1", 'position' => 60, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"machine_minutes" => array("type" => "integer", "label" => "JobMachineMinutes", "enabled" => "1", 'position' => 70, 'notnull' => 0, "visible" => "1"),
+		"labour_minutes" => array("type" => "integer", "label" => "JobLabourMinutes", "enabled" => "1", 'position' => 75, 'notnull' => 0, "visible" => "1"),
+		"fk_labour_service" => array("type" => "integer", "label" => "JobLabourService", "enabled" => "1", 'position' => 76, 'notnull' => 0, "visible" => "0"),
+		"labour_rate" => array("type" => "double(24,8)", "label" => "JobLabourRate", "enabled" => "1", 'position' => 77, 'notnull' => 0, "visible" => "0"),
 		"failure_reason" => array("type" => "varchar(32)", "label" => "JobFailureReason", "enabled" => "1", 'position' => 80, 'notnull' => 0, "visible" => "1"),
 		"note" => array("type" => "text", "label" => "Note", "enabled" => "1", 'position' => 90, 'notnull' => 0, "visible" => "1"),
 		"date_creation" => array("type" => "datetime", "label" => "DateCreation", "enabled" => "1", 'position' => 500, 'notnull' => 1, "visible" => "-2"),
@@ -343,6 +352,12 @@ class JobAttempt extends DesignTraceJobPart
 	public $qty_good;
 	public $qty_scrap;
 	public $machine_minutes;
+	/** @var ?int Hands-on minutes spent */
+	public $labour_minutes;
+	/** @var ?int Labour service when recorded */
+	public $fk_labour_service;
+	/** @var ?float Labour cost per hour when recorded */
+	public $labour_rate;
 	public $failure_reason;
 	public $note;
 	public $date_creation;

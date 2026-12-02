@@ -24,3 +24,10 @@ ALTER TABLE llx_designtrace_jobattempt ADD CONSTRAINT llx_designtrace_jobattempt
 -- Phase 6 (machine queue), for databases created before it
 ALTER TABLE llx_designtrace_jobstep ADD COLUMN queue_position integer;
 ALTER TABLE llx_designtrace_jobstep ADD INDEX idx_designtrace_jobstep_queue (fk_resource, queue_position);
+
+-- Labour time (planned per run on the step, actual on the attempt), for databases created before it
+ALTER TABLE llx_designtrace_jobstep ADD COLUMN labour_minutes integer;
+ALTER TABLE llx_designtrace_jobattempt ADD COLUMN labour_minutes integer;
+ALTER TABLE llx_designtrace_jobstep ADD COLUMN fk_labour_service integer;
+ALTER TABLE llx_designtrace_jobattempt ADD COLUMN fk_labour_service integer;
+ALTER TABLE llx_designtrace_jobattempt ADD COLUMN labour_rate double(24,8);

@@ -247,4 +247,21 @@ class JobTest extends DesignTraceTestCase
 		$this->assertSame(1, $job->delete($this->user), (string) $job->error);
 		$this->assertSame(0, $this->countRows("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."designtrace_joboutput WHERE fk_job = ".((int) $id)));
 	}
+
+	public function testNumberingWithAMaskOfYourOwn()
+	{
+		$this->setConst('DESIGNTRACE_JOB_ADDON', 'mod_job_advanced');
+		$this->setConst('DESIGNTRACE_JOB_ADVANCED_MASK', 'PJ{yy}-{0000}');
+		$job = $this->newJob(array('job_type' => Job::TYPE_INTERNAL, 'label' => 'ZZ masked'));
+		$out = $job->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'ZZ plate', 'qty' => 1));
+		$this->assertIsObject($job->addStep($this->user, $out, '', JobStep::TYPE_PRINT));
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
+		$this->assertMatchesRegularExpression('/^PJ'.dol_print_date(dol_now(), '%y').'-\d{4}$/', $job->ref);
+
+		$this->setConst('DESIGNTRACE_JOB_ADVANCED_MASK', null);
+		$other = $this->newJob(array('job_type' => Job::TYPE_INTERNAL, 'label' => 'ZZ no mask'));
+		$out = $other->addOutput($this->user, array('kind' => JobOutput::KIND_PRODUCT, 'label' => 'ZZ plate', 'qty' => 1));
+		$other->addStep($this->user, $out, '', JobStep::TYPE_PRINT);
+		$this->assertSame(-1, $other->setReady($this->user), 'No mask set up: no number');
+	}
 }

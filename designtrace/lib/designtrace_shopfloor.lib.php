@@ -274,6 +274,7 @@ function designtraceDoShopfloorActions($action, $db, $user, $resourceId = 0)
 			'qty_scrap' => price2num(GETPOST('qty_scrap', 'alpha')),
 			'pct_complete' => GETPOSTINT('pct_complete'),
 			'machine_minutes' => GETPOST('machine_minutes', 'alpha'),
+			'labour_minutes' => GETPOST('labour_minutes', 'alpha'),
 			'failure_reason' => GETPOST('failure_reason', 'aZ09'),
 			'note' => GETPOST('attempt_note', 'restricthtml'),
 			'materials' => designtraceJobMaterialOverrides(),
@@ -449,6 +450,9 @@ function designtracePrintShopfloorStep($db, $user, $job, $output, $step, $resour
 	if ($step->planned_minutes !== null && $step->planned_minutes !== '') {
 		print '<dt>'.$langs->trans('JobPlannedMinutes').'</dt><dd>'.((int) $step->planned_minutes).' min</dd>';
 	}
+	if ((int) $step->labour_minutes > 0) {
+		print '<dt>'.$langs->trans('JobLabourMinutes').'</dt><dd>'.((int) $step->labour_minutes).' min</dd>';
+	}
 	print '<dt>'.$langs->trans('ShopfloorThisStep').'</dt><dd>'.$langs->trans('ShopfloorGoodOfQty', designtraceShopfloorQty($good), designtraceShopfloorQty($output->qty)).'</dd>';
 	print '</dl></div>';
 
@@ -534,6 +538,7 @@ function designtracePrintShopfloorStep($db, $user, $job, $output, $step, $resour
 		print '</div>';
 		print '<div class="sf-row">';
 		print '<label>'.$langs->trans('JobMachineMinutes').'<input type="number" inputmode="numeric" min="0" name="machine_minutes" value="'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '').'"></label>';
+		print '<label>'.$langs->trans('JobLabourMinutes').'<input type="number" inputmode="numeric" min="0" name="labour_minutes" value="'.($step->labour_minutes !== null && $step->labour_minutes !== '' ? (int) $step->labour_minutes : '').'"></label>';
 		print '</div>';
 		if ($materials) {
 			print '<details class="sf-details"><summary>'.$langs->trans('ShopfloorMaterialsUsed').'</summary>';
@@ -569,6 +574,9 @@ function designtracePrintShopfloorStep($db, $user, $job, $output, $step, $resour
 			}
 			if ($a->machine_minutes !== null && $a->machine_minutes !== '') {
 				print ' · '.((int) $a->machine_minutes).' min';
+			}
+			if ($a->labour_minutes !== null && $a->labour_minutes !== '') {
+				print ' · '.$langs->trans('JobLabourShort', (int) $a->labour_minutes);
 			}
 			if ((string) $a->note !== '') {
 				print '<br><span class="sf-muted">'.dol_escape_htmltag((string) $a->note).'</span>';
