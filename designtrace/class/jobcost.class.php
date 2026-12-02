@@ -162,7 +162,8 @@ class DesignTraceJobCost
 				$prices[$service['id']] = $service['price'];
 				if ($product->fetch($service['id']) > 0) {
 					$sell = $product->getSellPrice($mysoc, $soc);
-					if (is_array($sell) && isset($sell['pu_ht'])) {
+					// A price level or customer price that is not filled in (0) leaves the base price
+					if (is_array($sell) && isset($sell['pu_ht']) && (float) $sell['pu_ht'] > 0) {
 						$prices[$service['id']] = (float) $sell['pu_ht'];
 					}
 				}
