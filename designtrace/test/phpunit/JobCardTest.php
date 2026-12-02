@@ -152,7 +152,7 @@ class JobCardTest extends DesignTraceTestCase
 	public function testStepPlanCanBeChangedAfterAdding()
 	{
 		list($job, $pcb, $asm, $print) = $this->buildJob();
-		$this->assertStringContainsString('action=editstep&stepid='.((int) $print->id), $this->render($job), 'Each open step has an edit link');
+		$this->assertMatchesRegularExpression('/action=editstep&stepid='.((int) $print->id).'&token=\w+/', $this->render($job), 'Each open step has an edit link, with a token (CSRF protection refuses GET actions without one)');
 
 		// The edit row, with the step's values
 		$_GET['action'] = 'editstep';
