@@ -257,6 +257,27 @@ class DesignTraceJobCost
 	}
 
 	/**
+	 * A step's two machine prices: what an hour of its machine costs (the machine's hourly rate) and what it is charged
+	 * (the step's own service, else the machine's, at the job customer's price)
+	 *
+	 * @param	Job			$job	Job
+	 * @param	JobStep		$step	Step on a machine
+	 * @return	array{rate:float,service:?array{id:int,ref:string,label:string,price:float},own:bool}
+	 */
+	public static function getStepMachinePrices($job, $step)
+	{
+		$db = $job->db;
+		$rid = (int) $step->fk_resource;
+		$own = ((int) $step->fk_machine_service > 0);
+		$sid = ($own ? (int) $step->fk_machine_service : (int) (self::getMachineServices($db, array($rid))[$rid]['id'] ?? 0));
+		$service = null;
+		if ($sid > 0) {
+			$service = self::applyCustomerPrices($db, self::getLabourServices($db, array($sid)), (int) $job->fk_soc)[$sid] ?? null;
+		}
+		return array('rate' => (float) (self::getMachineRates($db, array($rid))[$rid] ?? 0.0), 'service' => $service, 'own' => $own);
+	}
+
+	/**
 	 * Labour cost per hour when the labour service has no cost price: the user's hourly rate (user card, Dolibarr's
 	 * thm) when set, else DESIGNTRACE_LABOUR_RATE
 	 *

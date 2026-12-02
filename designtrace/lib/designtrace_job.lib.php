@@ -352,7 +352,7 @@ function designtraceJobButtons($job, $user)
  */
 function designtracePrintJobOutputs($job, $form, $user)
 {
-	global $langs, $db;
+	global $langs, $db, $conf;
 	require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
 
 	$r = designtraceJobRights($user);
@@ -531,9 +531,20 @@ function designtracePrintJobOutputs($job, $form, $user)
 					print $res->getNomUrl(1);
 				}
 			}
-			if ((int) $step->fk_machine_service > 0) {
-				$allServices = designtraceLabourServiceOptions($db);
-				print '<br><span class="opacitymedium small">'.$langs->trans('JobChargedWith', dol_escape_htmltag($allServices[(int) $step->fk_machine_service] ?? '')).'</span>';
+			if (!empty($step->fk_resource) && $resourceok) {
+				// Both machine prices: what an hour costs, and what it is charged (missing ones flagged, with the machine's card)
+				dol_include_once('/designtrace/class/jobcost.class.php');
+				$prices = DesignTraceJobCost::getStepMachinePrices($job, $step);
+				$card = '<a href="'.DOL_URL_ROOT.'/resource/card.php?id='.((int) $step->fk_resource).'">'.$langs->trans('JobMachineSetUp').'</a>';
+				print '<br><span class="small">';
+				print ($prices['rate'] > 0 ? '<span class="opacitymedium">'.$langs->trans('JobMachineCostRate', price($prices['rate'], 0, $langs, 1, -1, -1, $conf->currency)).'</span>' : '<span class="warning">'.$langs->trans('JobMachineNoRate').'</span> '.$card);
+				print ' &middot; ';
+				if ($prices['service']) {
+					print '<span class="opacitymedium">'.$langs->trans('JobMachineChargedRate', price($prices['service']['price'], 0, $langs, 1, -1, -1, $conf->currency), dol_escape_htmltag($prices['service']['ref'])).($prices['own'] ? '' : ' '.$langs->trans('JobMachineServiceFromMachine')).'</span>';
+				} else {
+					print '<span class="warning">'.$langs->trans('JobMachineNoService').'</span>'.($prices['rate'] > 0 ? ' '.$card : '');
+				}
+				print '</span>';
 			}
 			print '</td>';
 			print '<td class="right">'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '');

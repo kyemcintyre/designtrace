@@ -26,6 +26,7 @@ require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
 require_once DOL_DOCUMENT_ROOT.'/comm/propal/class/propal.class.php';
 require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
 dol_include_once('/designtrace/lib/designtrace_jobcost.lib.php');
+require_once DOL_DOCUMENT_ROOT.'/core/class/html.form.class.php';
 
 class JobCostTest extends DesignTraceTestCase
 {
@@ -565,6 +566,21 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertIsObject($abs, (string) $job->error);
 		$this->assertSame((int) $engineering->id, (int) $abs->fk_machine_service);
 		$job->addStep($this->user, $output, 'ZZ PLA jig', JobStep::TYPE_PRINT, $machine, 60);		// the machine's own
+
+		// Both prices of each step's machine time, on the route
+		$prices = DesignTraceJobCost::getStepMachinePrices($job, $abs);
+		$this->assertEqualsWithDelta(1.0, $prices['rate'], 0.001, 'What an hour costs: the machine\'s rate');
+		$this->assertSame((int) $engineering->id, $prices['service']['id'] ?? 0, 'What it is charged: the step\'s service');
+		$this->assertTrue($prices['own']);
+		dol_include_once('/designtrace/lib/designtrace_job.lib.php');
+		global $db;
+		$db = $this->db;
+		ob_start();
+		designtracePrintJobOutputs($job, new Form($this->db), $this->user);
+		$html = ob_get_clean();
+		$this->assertStringContainsString('ZZ-FDM-ENG', $html);
+		$this->assertStringContainsString('ZZ-FDM-STD', $html, 'The other step: the machine\'s service');
+		$this->assertStringNotContainsString($GLOBALS['langs']->trans('JobMachineNoRate'), $html);
 
 		$charges = DesignTraceJobCost::getMachineCharges($job);
 		$this->assertEqualsWithDelta(15.0, $charges[DesignTraceJobCost::machineKey($machine, $engineering->id)]['amount'] ?? 0, 0.001, '3 h at 5');
