@@ -24,6 +24,7 @@ CREATE TABLE llx_designtrace_jobstep(
 	planned_minutes integer,
 	labour_minutes integer,				-- planned hands-on minutes per run (removal, sanding, painting, assembly)
 	fk_labour_service integer,			-- service the labour is costed and charged with (empty = the default one)
+	fk_machine_service integer,			-- service the machine time is charged with (empty = the machine's own)
 	status smallint DEFAULT 0 NOT NULL,		-- 0 to do, 1 doing, 2 done, 3 skipped
 	queue_position integer,					-- order in its machine's queue (empty = after the ordered ones)
 	date_start datetime,

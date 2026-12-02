@@ -193,12 +193,12 @@ function designtraceDoJobActions($action, $job, $user)
 	// Steps and materials
 	if ($action === 'addstep' && $rights['write'] && ($output = $loadOutput())) {
 		$minutes = GETPOST('planned_minutes', 'alpha');
-		$result = $job->addStep($user, $output, GETPOST('step_label', 'alphanohtml'), GETPOSTINT('step_type'), GETPOSTINT('fk_resource'), ($minutes === '' ? null : (int) $minutes), GETPOST('labour_minutes', 'int'), GETPOSTINT('fk_labour_service'));
+		$result = $job->addStep($user, $output, GETPOST('step_label', 'alphanohtml'), GETPOSTINT('step_type'), GETPOSTINT('fk_resource'), ($minutes === '' ? null : (int) $minutes), GETPOST('labour_minutes', 'int'), GETPOSTINT('fk_labour_service'), GETPOSTINT('fk_machine_service'));
 		$done(is_object($result) ? 1 : -1);
 	}
 	if ($action === 'updatestep' && $rights['write'] && ($step = $loadStep())) {
 		$data = array('label' => GETPOST('step_label', 'alphanohtml'), 'planned_minutes' => GETPOST('planned_minutes', 'alpha'),
-			'labour_minutes' => GETPOST('labour_minutes', 'alpha'), 'fk_labour_service' => GETPOSTINT('fk_labour_service'));
+			'labour_minutes' => GETPOST('labour_minutes', 'alpha'), 'fk_labour_service' => GETPOSTINT('fk_labour_service'), 'fk_machine_service' => GETPOSTINT('fk_machine_service'));
 		if (GETPOSTISSET('fk_resource')) {
 			$data['fk_resource'] = GETPOSTINT('fk_resource');
 		}
@@ -352,7 +352,7 @@ function designtraceJobButtons($job, $user)
  */
 function designtracePrintJobOutputs($job, $form, $user)
 {
-	global $langs, $db;
+	global $langs, $db, $conf;
 	require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
 
 	$r = designtraceJobRights($user);
@@ -507,6 +507,11 @@ function designtracePrintJobOutputs($job, $form, $user)
 					print $formresource->select_resource_list((int) $step->fk_resource, 'fk_resource', '', 1, 0, 0, array(), '', 2, 20, 'minwidth150').' ';
 				}
 				print '<label class="nowraponall">'.$langs->trans('JobPlannedMinutes').' <input type="number" min="0" class="flat width50 right" name="planned_minutes" value="'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '').'"></label> ';
+				// Labour and machine time use the same list: any service of the company
+				$machineServices = designtraceLabourServiceOptions($db);
+				if ($machineServices) {
+					print $form->selectarray('fk_machine_service', $machineServices, (int) $step->fk_machine_service, $langs->trans('JobMachineServiceDefault'), 0, 0, '', 0, 0, 0, '', 'minwidth150').' ';
+				}
 				print '<label class="nowraponall">'.$langs->trans('JobLabourMinutes').' <input type="number" min="0" class="flat width50 right" name="labour_minutes" value="'.($step->labour_minutes !== null && $step->labour_minutes !== '' ? (int) $step->labour_minutes : '').'"></label> ';
 				$labourServices = designtraceLabourServiceOptions($db);
 				if ($labourServices) {
@@ -526,6 +531,21 @@ function designtracePrintJobOutputs($job, $form, $user)
 				if ($res->fetch((int) $step->fk_resource) > 0) {
 					print $res->getNomUrl(1);
 				}
+			}
+			if (!empty($step->fk_resource) && $resourceok) {
+				// Both machine prices: what an hour costs, and what it is charged (missing ones flagged, with the machine's card)
+				dol_include_once('/designtrace/class/jobcost.class.php');
+				$prices = DesignTraceJobCost::getStepMachinePrices($job, $step);
+				$card = '<a href="'.DOL_URL_ROOT.'/resource/card.php?id='.((int) $step->fk_resource).'">'.$langs->trans('JobMachineSetUp').'</a>';
+				print '<br><span class="small">';
+				print ($prices['rate'] > 0 ? '<span class="opacitymedium">'.$langs->trans('JobMachineCostRate', price($prices['rate'], 0, $langs, 1, -1, -1, $conf->currency)).'</span>' : '<span class="warning">'.$langs->trans('JobMachineNoRate').'</span> '.$card);
+				print ' &middot; ';
+				if ($prices['service']) {
+					print '<span class="opacitymedium">'.$langs->trans('JobMachineChargedRate', price($prices['service']['price'], 0, $langs, 1, -1, -1, $conf->currency), dol_escape_htmltag($prices['service']['ref'])).($prices['own'] ? '' : ' '.$langs->trans('JobMachineServiceFromMachine')).'</span>';
+				} else {
+					print '<span class="warning">'.$langs->trans('JobMachineNoService').'</span>'.($prices['rate'] > 0 ? ' '.$card : '');
+				}
+				print '</span>';
 			}
 			print '</td>';
 			print '<td class="right">'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '');
@@ -642,6 +662,10 @@ function designtracePrintJobOutputs($job, $form, $user)
 				print ' '.$formresource->select_resource_list(0, 'fk_resource', '', 1, 0, 0, array(), '', 2, 20, 'minwidth150');
 			}
 			print ' <label class="nowraponall">'.$langs->trans('JobPlannedMinutes').' <input type="number" min="0" class="flat width50 right" name="planned_minutes"></label>';
+			$machineServices = designtraceLabourServiceOptions($db);
+			if ($machineServices) {
+				print ' '.$form->selectarray('fk_machine_service', $machineServices, 0, $langs->trans('JobMachineServiceDefault'), 0, 0, '', 0, 0, 0, '', 'minwidth150');
+			}
 			print ' <label class="nowraponall">'.$langs->trans('JobLabourMinutes').' <input type="number" min="0" class="flat width50 right" name="labour_minutes"></label>';
 			$labourServices = designtraceLabourServiceOptions($db);
 			if ($labourServices) {

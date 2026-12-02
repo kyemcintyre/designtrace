@@ -552,7 +552,9 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   `actions_addupdatedelete.inc.php` only; workflow and parts through `designtraceDoJobActions()`), blocks in
   `lib/designtrace_job.lib.php` (`designtracePrintJobOutputs()`: outputs with progress and dependencies, route, planned
   materials, attempts, add forms; each open step has an edit link (`action=editstep`, `Job::updateStep()`: label, planned
-  machine and labour minutes, labour service; machine only while to do; done/skipped steps are history); machines through the Resource module when enabled; revisions entered by ref). Left menu
+  machine and labour minutes, labour and machine time services; machine only while to do; done/skipped steps are
+  history); under each step's machine both its prices (`getStepMachinePrices()`: hourly rate = cost, service at the
+  customer's price = charged), a missing one flagged with a link to the machine's card; machines through the Resource module when enabled; revisions entered by ref). Left menu
   Production jobs. Tests: `JobTest` (class), `JobCardTest` (blocks).
 - Created by hand (1c): "Production job" on validated/in-progress order cards, on draft/validated/signed quote cards,
   and "Rework job" on ticket cards (hook `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
@@ -606,10 +608,13 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   rate per hour) adds a line to the draft invoice an earlier
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
   Block on the job card (drafts too). **Machine time charged with a service**: Resource extrafield
-  `designtrace_billing_service` (a service product, its price per hour; created on activation) makes the machine's
-  charge planned minutes × max(1, runs not failed) × that price for the job's customer (`getMachineCharges()`,
+  `designtrace_billing_service` (a service product, its price per hour; created on activation) is the machine's default
+  service; a step can pick its own (`jobstep.fk_machine_service`, step add/edit forms, kept in templates; e.g. an
+  engineering-grade print rate). Charge per (machine, service), key `machineKey()` `m:<rid>:<sid>` (labour `l:<sid>`,
+  both stored in `jobdocline.chargekey`; older lines get theirs from `fk_resource`, `docLineKey()`): planned minutes ×
+  max(1, runs not failed) × that price for the job's customer (`getMachineCharges()`,
   `applyCustomerPrices()`: `Product::getSellPrice()`), while its hourly rate stays the cost; revenue counts it only once
-  its line is on the order (that line as it stands); bill extra on that machine uses the service.
+  its line is on the order (that line as it stands); bill extra is per (machine, service) (`fetchMachineTime()['services']`, `chargeKey($kind, $id, $serviceid)`), at that service's price.
   "Add machine time to <ref>" (`syncMachineLines()`, job write + quote/order create, draft documents only) adds a
   service line per machine to the job's order, else its quote, updates its hours and text, and deletes the lines of
   machines no longer charged (step moved, skipped, plan or service removed); lines are mapped in

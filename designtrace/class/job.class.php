@@ -928,9 +928,10 @@ class Job extends CommonObject
 	 * @param	?int		$plannedMinutes	Planned machine minutes per run
 	 * @param	?int		$labourMinutes	Planned hands-on minutes per run
 	 * @param	int			$labourService	Labour service (a Dolibarr service), 0 = the default one
+	 * @param	int			$machineService	Service the machine time is charged with, 0 = the machine's own
 	 * @return	JobStep|int<-1,-1>
 	 */
-	public function addStep(User $user, $output, $label, $type = JobStep::TYPE_PRINT, $fkResource = 0, $plannedMinutes = null, $labourMinutes = null, $labourService = 0)
+	public function addStep(User $user, $output, $label, $type = JobStep::TYPE_PRINT, $fkResource = 0, $plannedMinutes = null, $labourMinutes = null, $labourService = 0, $machineService = 0)
 	{
 		global $langs;
 		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
@@ -957,6 +958,14 @@ class Job extends CommonObject
 			}
 			$step->fk_labour_service = (int) $labourService;
 		}
+		$step->fk_machine_service = null;
+		if ((int) $machineService > 0) {
+			dol_include_once('/designtrace/class/jobcost.class.php');
+			if (!DesignTraceJobCost::getLabourServices($this->db, array((int) $machineService))) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobMachineNotService'));
+			}
+			$step->fk_machine_service = (int) $machineService;
+		}
 		$step->status = JobStep::STATUS_TODO;
 		$step->position = $this->nextPosition('designtrace_jobstep', 'fk_output', (int) $output->id);
 		if ($step->create($user) <= 0) {
@@ -972,7 +981,7 @@ class Job extends CommonObject
 	 *
 	 * @param	User		$user	User
 	 * @param	JobStep		$step	Step of this job
-	 * @param	array<string,mixed>	$data	label, fk_resource, planned_minutes, labour_minutes, fk_labour_service ('' = none)
+	 * @param	array<string,mixed>	$data	label, fk_resource, planned_minutes, labour_minutes, fk_labour_service, fk_machine_service ('' = none)
 	 * @return	int					1 if OK, <0 if KO
 	 */
 	public function updateStep(User $user, $step, $data)
@@ -997,15 +1006,17 @@ class Job extends CommonObject
 				$step->$key = ($data[$key] === null || $data[$key] === '' ? null : max(0, (int) $data[$key]));
 			}
 		}
-		if (array_key_exists('fk_labour_service', $data)) {
-			$service = (int) $data['fk_labour_service'];
-			if ($service > 0) {
-				dol_include_once('/designtrace/class/jobcost.class.php');
-				if (!DesignTraceJobCost::getLabourServices($this->db, array($service))) {
-					return $this->setErrorAndFail($langs->trans('ErrorJobLabourNotService'));
+		foreach (array('fk_labour_service', 'fk_machine_service') as $key) {
+			if (array_key_exists($key, $data)) {
+				$service = (int) $data[$key];
+				if ($service > 0) {
+					dol_include_once('/designtrace/class/jobcost.class.php');
+					if (!DesignTraceJobCost::getLabourServices($this->db, array($service))) {
+						return $this->setErrorAndFail($langs->trans($key === 'fk_machine_service' ? 'ErrorJobMachineNotService' : 'ErrorJobLabourNotService'));
+					}
 				}
+				$step->$key = ($service > 0 ? $service : null);
 			}
-			$step->fk_labour_service = ($service > 0 ? $service : null);
 		}
 		if ($step->update($user, 1) < 0) {
 			return $this->setErrorAndFail($step->error ?: $this->db->lasterror());
