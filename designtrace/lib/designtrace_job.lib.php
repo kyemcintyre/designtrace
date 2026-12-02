@@ -196,6 +196,14 @@ function designtraceDoJobActions($action, $job, $user)
 		$result = $job->addStep($user, $output, GETPOST('step_label', 'alphanohtml'), GETPOSTINT('step_type'), GETPOSTINT('fk_resource'), ($minutes === '' ? null : (int) $minutes), GETPOST('labour_minutes', 'int'), GETPOSTINT('fk_labour_service'));
 		$done(is_object($result) ? 1 : -1);
 	}
+	if ($action === 'updatestep' && $rights['write'] && ($step = $loadStep())) {
+		$data = array('label' => GETPOST('step_label', 'alphanohtml'), 'planned_minutes' => GETPOST('planned_minutes', 'alpha'),
+			'labour_minutes' => GETPOST('labour_minutes', 'alpha'), 'fk_labour_service' => GETPOSTINT('fk_labour_service'));
+		if (GETPOSTISSET('fk_resource')) {
+			$data['fk_resource'] = GETPOSTINT('fk_resource');
+		}
+		$done($job->updateStep($user, $step, $data));
+	}
 	if ($action === 'confirm_removestep' && $confirmed && $rights['write'] && ($step = $loadStep())) {
 		$done($job->removeStep($user, $step));
 	}
@@ -489,6 +497,25 @@ function designtracePrintJobOutputs($job, $form, $user)
 			$sid = (int) $step->id;
 			$attempts = $job->fetchAttempts($step);
 			$materials = $job->fetchMaterials($step);
+			$editable = ($edit && !in_array((int) $step->status, array(JobStep::STATUS_DONE, JobStep::STATUS_SKIPPED), true));
+			if ($editable && GETPOST('action', 'aZ09') === 'editstep' && GETPOSTINT('stepid') === $sid) {
+				// Change the step's plan in place
+				print '<tr class="oddeven"><td>'.((int) $step->position).'</td><td colspan="7">';
+				print '<form method="POST" action="'.$self.'"><input type="hidden" name="token" value="'.$tok.'"><input type="hidden" name="action" value="updatestep"><input type="hidden" name="stepid" value="'.$sid.'">';
+				print '<input type="text" class="flat minwidth150" name="step_label" value="'.dol_escape_htmltag((string) $step->label).'" placeholder="'.dol_escape_htmltag($langs->trans('Label')).'"> ';
+				if ($resourceok && (int) $step->status === JobStep::STATUS_TODO) {
+					print $formresource->select_resource_list((int) $step->fk_resource, 'fk_resource', '', 1, 0, 0, array(), '', 0, 20, 'minwidth150').' ';
+				}
+				print '<label class="nowraponall">'.$langs->trans('JobPlannedMinutes').' <input type="number" min="0" class="flat width50 right" name="planned_minutes" value="'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '').'"></label> ';
+				print '<label class="nowraponall">'.$langs->trans('JobLabourMinutes').' <input type="number" min="0" class="flat width50 right" name="labour_minutes" value="'.($step->labour_minutes !== null && $step->labour_minutes !== '' ? (int) $step->labour_minutes : '').'"></label> ';
+				$labourServices = designtraceLabourServiceOptions($db);
+				if ($labourServices) {
+					print $form->selectarray('fk_labour_service', $labourServices, (int) $step->fk_labour_service, $langs->trans('JobLabourServiceDefault'), 0, 0, '', 0, 0, 0, '', 'minwidth150').' ';
+				}
+				print '<input type="submit" class="button smallpaddingimp" value="'.$langs->trans('Save').'"> <a href="'.$self.'">'.$langs->trans('Cancel').'</a>';
+				print '</form></td></tr>';
+				continue;
+			}
 			print '<tr class="oddeven">';
 			print '<td>'.((int) $step->position).'</td>';
 			print '<td>'.dol_escape_htmltag((string) $step->label).'</td>';
@@ -522,6 +549,9 @@ function designtracePrintJobOutputs($job, $form, $user)
 						print '<a class="marginrightonly" href="'.$self.'&action=setstepstatus&stepid='.$sid.'&status='.$st.'&token='.$tok.'">'.$langs->trans($lbl).'</a>';
 					}
 				}
+			}
+			if ($editable) {
+				print '<a class="marginrightonly" href="'.$self.'&action=editstep&stepid='.$sid.'" title="'.dol_escape_htmltag($langs->trans('JobEditStep')).'">'.img_edit().'</a>';
 			}
 			if ($edit && !$attempts) {
 				print '<a href="'.$self.'&action=removestep&stepid='.$sid.'&token='.$tok.'">'.img_delete().'</a>';
@@ -611,8 +641,8 @@ function designtracePrintJobOutputs($job, $form, $user)
 			if ($resourceok) {
 				print ' '.$formresource->select_resource_list(0, 'fk_resource', '', 1, 0, 0, array(), '', 0, 20, 'minwidth150');
 			}
-			print ' <input type="number" min="0" class="flat width75" name="planned_minutes" placeholder="'.dol_escape_htmltag($langs->trans('JobPlannedMinutes')).'">';
-			print ' <input type="number" min="0" class="flat width75" name="labour_minutes" placeholder="'.dol_escape_htmltag($langs->trans('JobLabourMinutes')).'">';
+			print ' <label class="nowraponall">'.$langs->trans('JobPlannedMinutes').' <input type="number" min="0" class="flat width50 right" name="planned_minutes"></label>';
+			print ' <label class="nowraponall">'.$langs->trans('JobLabourMinutes').' <input type="number" min="0" class="flat width50 right" name="labour_minutes"></label>';
 			$labourServices = designtraceLabourServiceOptions($db);
 			if ($labourServices) {
 				print ' '.$form->selectarray('fk_labour_service', $labourServices, 0, $langs->trans('JobLabourServiceDefault'), 0, 0, '', 0, 0, 0, '', 'minwidth150');

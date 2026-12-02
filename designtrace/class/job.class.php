@@ -967,6 +967,53 @@ class Job extends CommonObject
 	}
 
 	/**
+	 * Change a step's plan: label, machine (not once started), planned machine minutes, planned labour minutes and labour
+	 * service. Done and skipped steps are history and stay as they are.
+	 *
+	 * @param	User		$user	User
+	 * @param	JobStep		$step	Step of this job
+	 * @param	array<string,mixed>	$data	label, fk_resource, planned_minutes, labour_minutes, fk_labour_service ('' = none)
+	 * @return	int					1 if OK, <0 if KO
+	 */
+	public function updateStep(User $user, $step, $data)
+	{
+		global $langs;
+		$langs->loadLangs(array('errors', 'designtrace@designtrace'));
+		$output = $this->getStepOutput($step);
+		if (!$output || !$this->canEdit() || in_array((int) $step->status, array(JobStep::STATUS_DONE, JobStep::STATUS_SKIPPED), true)) {
+			return $this->setErrorAndFail($langs->trans('ErrorJobBadStatus', $this->ref));
+		}
+		if (array_key_exists('fk_resource', $data) && (int) $data['fk_resource'] !== (int) $step->fk_resource) {
+			if ((int) $step->status !== JobStep::STATUS_TODO) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobStepStarted', $step->label));
+			}
+			$step->fk_resource = ((int) $data['fk_resource'] > 0 ? (int) $data['fk_resource'] : null);
+		}
+		if (array_key_exists('label', $data)) {
+			$step->label = trim((string) $data['label']);
+		}
+		foreach (array('planned_minutes', 'labour_minutes') as $key) {
+			if (array_key_exists($key, $data)) {
+				$step->$key = ($data[$key] === null || $data[$key] === '' ? null : max(0, (int) $data[$key]));
+			}
+		}
+		if (array_key_exists('fk_labour_service', $data)) {
+			$service = (int) $data['fk_labour_service'];
+			if ($service > 0) {
+				dol_include_once('/designtrace/class/jobcost.class.php');
+				if (!DesignTraceJobCost::getLabourServices($this->db, array($service))) {
+					return $this->setErrorAndFail($langs->trans('ErrorJobLabourNotService'));
+				}
+			}
+			$step->fk_labour_service = ($service > 0 ? $service : null);
+		}
+		if ($step->update($user, 1) < 0) {
+			return $this->setErrorAndFail($step->error ?: $this->db->lasterror());
+		}
+		return 1;
+	}
+
+	/**
 	 * Remove a step with no attempt, and its materials
 	 *
 	 * @param	User		$user	User

@@ -141,4 +141,44 @@ class JobCardTest extends DesignTraceTestCase
 		$this->assertFalse(is_object($job->addOutput($other, array('kind' => JobOutput::KIND_REVISION, 'fk_revision' => $revision->id, 'qty' => 1))), 'Cannot add a confidential revision by its ref');
 		$this->assertStringContainsString('confidential', (string) $job->error);
 	}
+
+	public function testStepPlanCanBeChangedAfterAdding()
+	{
+		list($job, $pcb, $asm, $print) = $this->buildJob();
+		$this->assertStringContainsString('action=editstep&stepid='.((int) $print->id), $this->render($job), 'Each open step has an edit link');
+
+		// The edit row, with the step's values
+		$_GET['action'] = 'editstep';
+		$_GET['stepid'] = (string) $print->id;
+		$html = $this->render($job);
+		unset($_GET['action'], $_GET['stepid']);
+		$this->assertStringContainsString('value="updatestep"', $html);
+		$this->assertStringContainsString('name="planned_minutes" value="95"', $html);
+
+		// Machine minutes, labour minutes and label change; nothing else does
+		$this->assertSame(1, $job->updateStep($this->user, $print, array('label' => 'ZZ Print v2', 'planned_minutes' => '120', 'labour_minutes' => '15')), (string) $job->error);
+		$step = new JobStep($this->db);
+		$step->fetch($print->id);
+		$this->assertSame('ZZ Print v2', $step->label);
+		$this->assertSame(120, (int) $step->planned_minutes);
+		$this->assertSame(15, (int) $step->labour_minutes);
+		$this->assertSame(1, $job->updateStep($this->user, $step, array('planned_minutes' => '')), 'Cleared');
+		$step->fetch($print->id);
+		$this->assertNull($step->planned_minutes);
+
+		// Never on a finished step, never a product as the labour service, never another machine once started
+		$plate = new Product($this->db);
+		$plate->ref = 'ZZ-PLATE-'.mt_rand(1000, 9999);
+		$plate->label = 'ZZ plate';
+		$plate->type = Product::TYPE_PRODUCT;
+		$this->assertOk($plate->create($this->user), $plate, 'Create product');
+		$this->assertSame(-1, $job->updateStep($this->user, $step, array('fk_labour_service' => $plate->id)));
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
+		$step = $job->fetchSteps($pcb)[0];	// the PCB waits on nothing, so its step can start
+		$this->assertSame(1, $job->setStepStatus($this->user, $step, JobStep::STATUS_DOING), (string) $job->error);
+		$this->assertSame(-1, $job->updateStep($this->user, $step, array('fk_resource' => 999999)), 'Started: same machine');
+		$this->assertSame(1, $job->updateStep($this->user, $step, array('planned_minutes' => '90')), 'Started: the plan can still change');
+		$this->assertSame(1, $job->setStepStatus($this->user, $step, JobStep::STATUS_SKIPPED), (string) $job->error);
+		$this->assertSame(-1, $job->updateStep($this->user, $step, array('planned_minutes' => '10')), 'Skipped: history');
+	}
 }
