@@ -230,7 +230,8 @@ class DesignTraceJobCost
 			return null;
 		}
 		$sql = "SELECT rowid, ref, label, price FROM ".$db->prefix()."product WHERE fk_product_type = 1 AND entity IN (".getEntity('product').")";
-		$sql .= " AND (ref = '".$db->escape($product)."' OR rowid = ".((int) $product).") ORDER BY (ref = '".$db->escape($product)."') DESC";
+		// The reference, or the id when the setting is only digits (never a ref that merely starts with digits)
+		$sql .= " AND (ref = '".$db->escape($product)."'".(ctype_digit($product) ? " OR rowid = ".((int) $product) : "").") ORDER BY (ref = '".$db->escape($product)."') DESC";
 		$resql = $db->query($sql.$db->plimit(1));
 		$obj = ($resql ? $db->fetch_object($resql) : null);
 		return ($obj ? array('id' => (int) $obj->rowid, 'ref' => (string) $obj->ref, 'label' => (string) $obj->label, 'price' => (float) $obj->price) : null);
@@ -671,9 +672,12 @@ class DesignTraceJobCost
 		if ($labourService) {
 			$labourService = self::applyCustomerPrices($db, array(self::LABOUR_KEY => $labourService), (int) $job->fk_soc)[self::LABOUR_KEY];
 		}
-		// Time already billed on its own lines of the job's current document
-		$element = ((int) $job->fk_commande > 0 ? 'commande' : 'propal');
-		$resql = $db->query("SELECT DISTINCT fk_resource FROM ".$p."designtrace_jobdocline WHERE fk_job = ".((int) $job->id)." AND element = '".$element."'");
+		// Time billed on its own lines of the job's current document (lines still there: one deleted by hand is not billed)
+		$onOrder = ((int) $job->fk_commande > 0);
+		$sql = "SELECT DISTINCT l.fk_resource FROM ".$p."designtrace_jobdocline as l";
+		$sql .= " INNER JOIN ".$p.($onOrder ? "commandedet" : "propaldet")." as d ON d.rowid = l.fk_line AND d.".($onOrder ? "fk_commande = ".((int) $job->fk_commande) : "fk_propal = ".((int) $job->fk_propal));
+		$sql .= " WHERE l.fk_job = ".((int) $job->id)." AND l.element = '".($onOrder ? 'commande' : 'propal')."'";
+		$resql = $db->query($sql);
 		while ($resql && ($obj = $db->fetch_object($resql))) {
 			$estimate['separate'][] = (int) $obj->fk_resource;
 		}

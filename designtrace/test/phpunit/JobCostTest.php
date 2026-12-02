@@ -419,6 +419,19 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertSame(array(DesignTraceJobCost::LABOUR_KEY), $estimate['separate']);
 		$this->assertEqualsWithDelta(10.0, $estimate['outputs'][(int) $output->id]['unit_price'], 0.001, 'Resin only: 30 / 3');
 
+		// A time line deleted by hand from the quote is billed nowhere: back in the price
+		$quote->deleteLine($quote->lines[1]->id);
+		$estimate = DesignTraceJobCost::getEstimate($job);
+		$this->assertSame(array(), $estimate['separate']);
+		$this->assertEqualsWithDelta(20.0, $estimate['outputs'][(int) $output->id]['unit_price'], 0.001, 'Resin and labour again');
+
+		// The setting names a service by ref, or by id when it is only digits
+		$this->setConst('DESIGNTRACE_LABOUR_SERVICE', (string) $labour->id);
+		$this->assertSame((int) $labour->id, DesignTraceJobCost::getLabourService($this->db)['id'] ?? 0);
+		$this->setConst('DESIGNTRACE_LABOUR_SERVICE', $labour->id.'-NOT-A-REF');
+		$this->assertNull(DesignTraceJobCost::getLabourService($this->db), 'Never the id a mistyped ref starts with');
+		$this->setConst('DESIGNTRACE_LABOUR_SERVICE', $labour->ref);
+
 		ob_start();
 		designtracePrintJobCost($job, $this->user);
 		$html = ob_get_clean();
