@@ -100,6 +100,7 @@ class JobStockTest extends DesignTraceTestCase
 	{
 		$pla = $this->newProduct('PLA', Product::TYPE_PRODUCT, 0, 1000);
 		list($job, $output, $step) = $this->readyJob($pla, 40, 2);
+		$this->assertEqualsWithDelta(40, DesignTraceJobStock::getSummary($job)[(int) $pla->id]['planned'] ?? 0, 0.001, 'Before any run: one run planned');
 
 		$failed = $job->recordAttempt($this->user, $step, JobAttempt::RESULT_FAILED, array('pct_complete' => 25, 'failure_reason' => 'adhesion'));
 		$this->assertIsObject($failed, (string) $job->error);

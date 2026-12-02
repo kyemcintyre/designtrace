@@ -551,7 +551,8 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
 - Pages (1b): `job_list.php` (filters, open jobs by default), `job_card.php` (Module Builder add/edit/delete through
   `actions_addupdatedelete.inc.php` only; workflow and parts through `designtraceDoJobActions()`), blocks in
   `lib/designtrace_job.lib.php` (`designtracePrintJobOutputs()`: outputs with progress and dependencies, route, planned
-  materials, attempts, add forms; machines through the Resource module when enabled; revisions entered by ref). Left menu
+  materials, attempts, add forms; each open step has an edit link (`action=editstep`, `Job::updateStep()`: label, planned
+  machine and labour minutes, labour service; machine only while to do; done/skipped steps are history); machines through the Resource module when enabled; revisions entered by ref). Left menu
   Production jobs. Tests: `JobTest` (class), `JobCardTest` (blocks).
 - Created by hand (1c): "Production job" on validated/in-progress order cards, on draft/validated/signed quote cards,
   and "Rework job" on ticket cards (hook `addMoreActionsButtons`, `addJobButton()`), "Make it" / "Test print" on revision cards (internal job once released,
