@@ -551,7 +551,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 				}
 			}
 			if ($editable) {
-				print '<a class="marginrightonly" href="'.$self.'&action=editstep&stepid='.$sid.'" title="'.dol_escape_htmltag($langs->trans('JobEditStep')).'">'.img_edit().'</a>';
+				print '<a class="marginrightonly" href="'.$self.'&action=editstep&stepid='.$sid.'&token='.$tok.'" title="'.dol_escape_htmltag($langs->trans('JobEditStep')).'">'.img_edit().'</a>';
 			}
 			if ($edit && !$attempts) {
 				print '<a href="'.$self.'&action=removestep&stepid='.$sid.'&token='.$tok.'">'.img_delete().'</a>';
