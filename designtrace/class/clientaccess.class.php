@@ -843,4 +843,16 @@ class DesignTraceClientAccess
 	{
 		return in_array(strtolower((string) $format), array('step', 'stp', '3mf', 'stl', 'obj', 'iges', 'igs'), true);
 	}
+
+	/**
+	 * Whether a file format opens in the Web portal's own 3D viewer (js/viewer3d.min.js: STL, OBJ, 3MF; STEP and IGES
+	 * need a CAD kernel and are download only)
+	 *
+	 * @param	string	$format		Extension
+	 * @return	bool
+	 */
+	public static function isPortalViewable($format)
+	{
+		return in_array(strtolower((string) $format), array('stl', 'obj', '3mf'), true);
+	}
 }

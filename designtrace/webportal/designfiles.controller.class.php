@@ -49,6 +49,11 @@ class DesignFilesController extends Controller
 	public $docs = array();
 
 	/**
+	 * @var ?stdClass	File shown in the 3D viewer (action viewer)
+	 */
+	public $viewerFile = null;
+
+	/**
 	 * @var string	Document type filter
 	 */
 	public $element = '';
@@ -99,6 +104,32 @@ class DesignFilesController extends Controller
 		$hookRes = $this->hookDoAction();
 		if (!empty($hookRes)) {
 			return 1;
+		}
+
+		// The 3D viewer's page, and the file it fetches (inline, logged as viewed)
+		if ($context->action == 'viewer' || $context->action == 'view') {
+			$row = DesignTraceClientAccess::getDownloadableFile($this->db, $socid, GETPOSTINT('file'), $this->element, $this->docid);
+			if (!$row || !DesignTraceClientAccess::isPortalViewable((string) $row->format)) {
+				if ($context->action == 'view') {
+					http_response_code(404);
+					exit;
+				}
+				$context->setEventMessage($langs->trans('WebPortalDesignFileNotAvailable'), 'errors');
+			} elseif ($context->action == 'viewer') {
+				$this->viewerFile = $row;
+			} else {
+				$s3url = DesignTraceClientAccess::getPresignedUrl($this->db, $row, true);
+				$fullpath = ($s3url === null ? DesignTraceClientAccess::getFilePath($this->db, $row) : '');
+				if ($s3url === false || ($s3url === null && ($fullpath === '' || !is_file(dol_osencode($fullpath))))) {
+					http_response_code($s3url === false ? 503 : 404);
+					exit;
+				}
+				DesignTraceClientAccess::logDownload($this->db, $row, $socid, DesignTraceClientAccess::CHANNEL_VIEWER, $this->getActor());
+				if ($s3url !== null) {
+					DesignTraceClientAccess::redirectToStorage($s3url);	// The bucket must allow this site's origin (CORS)
+				}
+				DesignTraceClientAccess::sendFile($fullpath, $row->filename, true);
+			}
 		}
 
 		if ($context->action == 'download') {
@@ -231,6 +262,13 @@ class DesignFilesController extends Controller
 
 		print '<main class="container">';
 
+		if ($this->viewerFile) {
+			$this->printViewer($context, $this->viewerFile);
+			print '</main>';
+			$this->loadTemplate('footer');
+			return;
+		}
+
 		if ($this->element !== '') {
 			print '<p><a href="'.dolPrintHTMLForAttributeUrl($context->getControllerUrl('designfiles')).'">&larr; '.$langs->trans('WebPortalDesignFilesAll').'</a></p>';
 		}
@@ -271,6 +309,30 @@ class DesignFilesController extends Controller
 	}
 
 	/**
+	 * The 3D viewer of one file (js/viewer3d.min.js, three.js): it fetches the file from the view action
+	 *
+	 * @param	Context		$context	Web portal context
+	 * @param	stdClass	$row		Visible file (getDownloadableFile())
+	 * @return	void
+	 */
+	private function printViewer($context, $row)
+	{
+		global $langs;
+		$params = array('file' => (int) $row->file_id, 'element' => $row->element, 'docid' => (int) $row->doc_id);
+		print '<p><a href="'.dolPrintHTMLForAttributeUrl($context->getControllerUrl('designfiles', array('element' => $row->element, 'docid' => (int) $row->doc_id))).'">&larr; '.$langs->trans('WebPortalDesignFilesAll').'</a></p>';
+		print '<article>';
+		print '<header><strong>'.dol_escape_htmltag($row->filename).'</strong> <small>'.dol_escape_htmltag((string) $row->rev_ref).'</small></header>';
+		print '<div class="designtrace-viewer" style="width: 100%;" data-format="'.dolPrintHTMLForAttribute(strtolower((string) $row->format)).'"';
+		print ' data-url="'.dolPrintHTMLForAttributeUrl($context->getControllerUrl('designfiles', array('action' => 'view') + $params)).'"';
+		print ' data-error="'.dolPrintHTMLForAttribute($langs->trans('WebPortalView3DError')).'">';
+		print '<p class="designtrace-viewer-status">'.$langs->trans('WebPortalView3DLoading').'</p></div>';
+		print '<footer><small>'.$langs->trans('WebPortalView3DHelp').'</small> &middot; ';
+		print '<a href="'.dolPrintHTMLForAttributeUrl($context->getControllerUrl('designfiles', array('action' => 'download') + $params)).'" download>'.$langs->trans('Download').'</a></footer>';
+		print '</article>';
+		print '<script src="'.dolPrintHTMLForAttributeUrl(dol_buildpath('/designtrace/js/viewer3d.min.js', 1)).'"></script>';
+	}
+
+	/**
 	 * Files of one document
 	 *
 	 * @param	Context		$context	Web portal context
@@ -297,7 +359,12 @@ class DesignFilesController extends Controller
 				print ' <small>('.$langs->trans('WebPortalDesignFilePreview').')</small>';
 			}
 			print '</td>';
-			print '<td data-label="'.dolPrintHTMLForAttribute($langs->trans('File')).'"><a href="'.dolPrintHTMLForAttributeUrl($url).'" download>'.dol_escape_htmltag($row->filename).'</a></td>';
+			print '<td data-label="'.dolPrintHTMLForAttribute($langs->trans('File')).'"><a href="'.dolPrintHTMLForAttributeUrl($url).'" download>'.dol_escape_htmltag($row->filename).'</a>';
+			if (DesignTraceClientAccess::isPortalViewable((string) $row->format)) {
+				$viewurl = $context->getControllerUrl('designfiles', array('action' => 'viewer', 'file' => (int) $row->file_id, 'element' => $row->element, 'docid' => (int) $row->doc_id));
+				print ' &middot; <a href="'.dolPrintHTMLForAttributeUrl($viewurl).'">'.$langs->trans('WebPortalView3D').'</a>';
+			}
+			print '</td>';
 			print '<td data-label="'.dolPrintHTMLForAttribute($langs->trans('Size')).'" style="text-align: right; white-space: nowrap;">'.RevisionFile::formatSize((int) $row->filesize).'</td>';
 			print '</tr>';
 		}

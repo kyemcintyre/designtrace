@@ -693,4 +693,86 @@ class ActionsDesignTrace extends CommonHookActions
 		}
 		return 0;
 	}
+
+	/*
+	 * Project overview: designs, components and production jobs of the project
+	 */
+
+	/**
+	 * Element types this module adds to the project overview
+	 *
+	 * @return	array<string,array<string,mixed>>
+	 */
+	private function getProjectReferents()
+	{
+		global $user;
+		if (!isModEnabled('designtrace')) {
+			return array();
+		}
+		dol_include_once('/designtrace/class/design.class.php');
+		dol_include_once('/designtrace/class/component.class.php');
+		dol_include_once('/designtrace/class/job.class.php');
+		$common = array('datefieldname' => 'date_creation', 'disableamount' => 1, 'nototal' => 1, 'lang' => 'designtrace@designtrace', 'project_field' => 'fk_project', 'urlnew' => '', 'testnew' => 0);
+		return array(
+			'designtrace_design' => array('name' => 'Designs', 'title' => 'ListDesignsAssociatedProject', 'class' => 'Design', 'table' => 'designtrace_design',
+				'test' => $user->hasRight('designtrace', 'design', 'read')) + $common,
+			'designtrace_component' => array('name' => 'Components', 'title' => 'ListComponentsAssociatedProject', 'class' => 'Component', 'table' => 'designtrace_component',
+				'test' => $user->hasRight('designtrace', 'component', 'read')) + $common,
+			'designtrace_job' => array('name' => 'Jobs', 'title' => 'ListJobsAssociatedProject', 'class' => 'Job', 'table' => 'designtrace_job',
+				'test' => $user->hasRight('designtrace', 'job', 'read')) + $common,
+		);
+	}
+
+	/**
+	 * Add designs, components and jobs to the project overview (projet/element.php)
+	 *
+	 * @param	array<string,mixed>	$parameters		Hook parameters
+	 * @param	CommonObject		$object			Project
+	 * @param	string				$action			Current action
+	 * @param	HookManager			$hookmanager	Hook manager
+	 * @return	int									0 (merged into core's list)
+	 */
+	public function completeListOfReferent($parameters, &$object, &$action, $hookmanager)
+	{
+		if (!in_array('projectOverview', explode(':', $parameters['context'] ?? ''))) {
+			return 0;
+		}
+		$this->results = $this->getProjectReferents();
+		return 0;
+	}
+
+	/**
+	 * Keep our types out of the project's profit table (they carry no amount)
+	 *
+	 * @param	array<string,mixed>	$parameters		Hook parameters
+	 * @param	CommonObject		$object			Project
+	 * @param	string				$action			Current action
+	 * @param	HookManager			$hookmanager	Hook manager
+	 * @return	int									1 for our types (nothing printed), else 0
+	 */
+	public function printOverviewProfit($parameters, &$object, &$action, $hookmanager)
+	{
+		if (in_array((string) ($parameters['key'] ?? ''), array('designtrace_design', 'designtrace_component', 'designtrace_job'), true)) {
+			$this->resprints = '';
+			return 1;
+		}
+		return 0;
+	}
+
+	/**
+	 * Confidential designs (and their components) the user cannot see stay off the project overview
+	 *
+	 * @param	array<string,mixed>	$parameters		Hook parameters (sql, type...)
+	 * @return	int									0 (condition appended)
+	 */
+	public function getElementList($parameters)
+	{
+		global $user;
+		$type = (string) ($parameters['type'] ?? '');
+		if ($type === 'designtrace_design' || $type === 'designtrace_component') {
+			dol_include_once('/designtrace/class/design.class.php');
+			$this->resprints = Design::sqlConfidentialFilterOn($user, $type === 'designtrace_design' ? 'rowid' : 'fk_design');
+		}
+		return 0;
+	}
 }

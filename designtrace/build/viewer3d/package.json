@@ -1,0 +1,13 @@
+{
+  "name": "designtrace-viewer3d",
+  "private": true,
+  "description": "Source of js/viewer3d.min.js, the 3D viewer of the Web portal's Design files page (three.js, MIT). Not shipped: run npm run build after changing it.",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build": "esbuild viewer3d.js --bundle --minify --format=iife --target=es2020 --legal-comments=eof --outfile=../../js/viewer3d.min.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "three": "0.187.0"
+  }
+}

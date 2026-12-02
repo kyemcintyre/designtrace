@@ -76,4 +76,34 @@ class ConfidentialTest extends DesignTraceTestCase
 		$GLOBALS['user'] = $this->user;
 		$this->assertSame(0, $actions->downloadDocument(array('modulepart' => 'designtrace', 'original_file' => $revFile), $object, $action, $hooks));
 	}
+
+	public function testProjectOverviewListsDesignsComponentsAndJobs()
+	{
+		$reader = $this->newUser(array('design/read', 'component/read', 'job/read'));
+		$hooks = new HookManager($this->db);
+		$actions = new ActionsDesignTrace($this->db);
+		$object = new stdClass();
+		$action = '';
+
+		$actions->completeListOfReferent(array('context' => 'projectOverview'), $object, $action, $hooks);
+		$this->assertSame(array('designtrace_design', 'designtrace_component', 'designtrace_job'), array_keys($actions->results));
+		$this->assertSame('fk_project', $actions->results['designtrace_job']['project_field']);
+		$this->assertTrue((bool) $actions->results['designtrace_design']['test']);
+		$this->assertSame(1, $actions->printOverviewProfit(array('key' => 'designtrace_job'), $object, $action, $hooks), 'No amounts in the profit table');
+		$this->assertSame(0, $actions->printOverviewProfit(array('key' => 'propal'), $object, $action, $hooks));
+
+		// Confidential designs stay off the list for users who cannot see them
+		$design = $this->newDesign(array('confidential' => 1));
+		$GLOBALS['user'] = $reader;
+		$actions->resprints = '';
+		$actions->getElementList(array('type' => 'designtrace_design'));
+		$this->assertStringContainsString((string) $design->id, (string) $actions->resprints);
+		$actions->resprints = '';
+		$actions->getElementList(array('type' => 'designtrace_component'));
+		$this->assertStringContainsString('fk_design', (string) $actions->resprints);
+		$GLOBALS['user'] = $this->user;
+		$actions->resprints = '';
+		$actions->getElementList(array('type' => 'designtrace_design'));
+		$this->assertSame('', (string) $actions->resprints);
+	}
 }

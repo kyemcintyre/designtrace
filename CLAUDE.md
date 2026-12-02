@@ -287,8 +287,7 @@ All three objects have `entity` (multicompany) and extrafields, and ref unique p
   menu): filters and CSV export (`action=exportcsv` + token).
 - Not yet: acceptance tied to Dolibarr's own online quote signature (customers accept on the
   Design files page or through the API); per-design "optional" licence permissions (make a variant
-  template); linking from the document side (only from the revision, plus "Create design");
-  components on the project overview.
+  template); linking from the document side (only from the revision, plus "Create design").
 - **Ownership and confidential** (phase 7): Design `ownership` 1 customer / 2 workshop (default) /
   3 shared; workshop-owned never delivers source files, whatever the licence
   (`Design::ownershipAllowsSource()`, used by `allowsSourceFiles()`). `confidential`: only the
@@ -339,13 +338,21 @@ All three objects have `entity` (multicompany) and extrafields, and ref unique p
   `llx_designtrace_time` only maps lines to the object (`fk_design` for the roll-up). Needs right
   `projet time` (or all/creer); delete by the author until invoiced. Rates are Dolibarr's (service
   chosen when invoicing time, or one task per rate).
+- **Project overview** (hook context `projectOverview`): `completeListOfReferent` adds designs, components and production
+  jobs of the project (by `fk_project`, no amounts: `printOverviewProfit` keeps them out of the profit table),
+  `getElementList` hides confidential designs and their components from users who cannot see them.
+- **Web portal 3D viewer**: "View in 3D" next to STL, OBJ and 3MF files (`DesignTraceClientAccess::isPortalViewable()`) on
+  the Design files page opens `action=viewer`, which loads `js/viewer3d.min.js` (three.js r187 + loaders, MIT, bundled with
+  esbuild from `build/viewer3d/`: `npm install && npm run build` there; the folder is not shipped). It fetches the file from
+  `action=view` (same access checks as a download, served inline, logged with channel `viewer`; S3 files redirect to a
+  presigned URL, so the bucket must allow the portal's origin in its CORS rules). STEP/IGES stay download only.
 - **3D viewer**: `GET .../files/{fileid}/link?purpose=view` (3D formats only): signed with the view
   flag, served inline, `Access-Control-Allow-Origin` for `DESIGNTRACE_VIEWER_ORIGINS`, logged with
   channel `viewer`. No viewer inside Dolibarr's Web portal.
 - Print settings (layer height... filament) were removed: MRP data, kept in the slicer project.
 - Not yet: per-type prefix settings (prefixes are fixed in the standard rules; the generated
-  "advanced" mask rules ignore type); release gated on customer approval of a proof; a 3D viewer
-  in Dolibarr's Web portal; designs tied to tasks (time uses the design's default task).
+  "advanced" mask rules ignore type); release gated on customer approval of a proof; STEP/IGES in
+  the Web portal's viewer (download only); designs tied to tasks (time uses the design's default task).
 
 ## Customer design library (issue #1, all 4 phases built)
 
@@ -510,7 +517,8 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
 - `Job` (`class/job.class.php`, `llx_designtrace_job`): `job_type` 1 order (needs a validated order, takes its customer and
   project) / 2 internal / 3 prototype / 4 rework (needs a ticket, `billable` 0 = warranty; only rework can be warranty),
   `stock_in` + `fk_warehouse`, `fk_source_job`. Draft `(PROVn)` → Ready (`setReady()`: every output has a step and a usable
-  revision; numbered `JOB-0001` by `mod_job_standard`, setting `DESIGNTRACE_JOB_ADDON`) → In progress (`start()`, also by
+  revision; numbered `JOB-0001` by `mod_job_standard`, or a mask of your own with `mod_job_advanced`
+  (`DESIGNTRACE_JOB_ADVANCED_MASK`, `{cccc}` = the job's customer), setting `DESIGNTRACE_JOB_ADDON`) → In progress (`start()`, also by
   starting a step or recording an attempt) → Done (`setDone()`: good qty >= qty on every output; `reopen()` back) → Closed;
   Cancelled from Draft/Ready/In progress. Only drafts are deleted. Never `origin` as a field name (core uses it).
 - Parts (`class/joblines.class.php`, changed only through `Job`): `JobOutput` (kind 1 order line of the job's order, qty from
