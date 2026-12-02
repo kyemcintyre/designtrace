@@ -367,7 +367,9 @@ class DesignTraceJobStock
 	{
 		$p = $job->db->prefix();
 		$summary = array();
-		$sql = "SELECT m.fk_product, SUM(m.qty_planned * (SELECT COUNT(a.rowid) FROM ".$p."designtrace_jobattempt as a WHERE a.fk_step = s.rowid)) as planned";
+		// Planned: qty per run × the runs made, and at least one run for a step still to be done (skipped: only its runs)
+		$runs = "(SELECT COUNT(a.rowid) FROM ".$p."designtrace_jobattempt as a WHERE a.fk_step = s.rowid)";
+		$sql = "SELECT m.fk_product, SUM(m.qty_planned * (CASE WHEN s.status = ".JobStep::STATUS_SKIPPED." THEN ".$runs." ELSE GREATEST(1, ".$runs.") END)) as planned";
 		$sql .= " FROM ".$p."designtrace_jobmaterial as m INNER JOIN ".$p."designtrace_jobstep as s ON s.rowid = m.fk_step";
 		$sql .= " INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output WHERE o.fk_job = ".((int) $job->id)." GROUP BY m.fk_product";
 		$resql = $job->db->query($sql);

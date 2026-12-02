@@ -68,6 +68,13 @@ class JobCardTest extends DesignTraceTestCase
 		}
 		$this->assertMatchesRegularExpression('/badge[^>]*>ZZ PCB/', $html, 'The housing waits on the PCB');
 		$this->assertStringNotContainsString('value="recordattempt"', $html, 'Nothing is recorded on a draft');
+		// No form nested in the add-step form (core's machine select used to close it early, dropping the minutes)
+		$this->assertStringNotContainsString('value="'.$GLOBALS['langs']->trans('Search').'"', $html);
+		$addstep = substr($html, strpos($html, 'value="addstep"'));
+		$this->assertLessThan(strpos($addstep, '</form>'), strpos($addstep, 'name="planned_minutes"'), 'Planned minutes inside the add-step form');
+		$this->assertLessThan(strpos($addstep, '</form>'), strpos($addstep, 'name="labour_minutes"'));
+		// The product select sits in its own row of the add-output form
+		$this->assertMatchesRegularExpression('/<td>[^<]*'.preg_quote($GLOBALS['langs']->trans('Product'), '/').'<\/td><td>.+name="fk_product"/s', $html);
 		$buttons = designtraceJobButtons($job, $this->user);
 		$this->assertStringContainsString('action=jobready', $buttons);
 		$this->assertStringContainsString('action=delete', $buttons);

@@ -504,7 +504,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 				print '<form method="POST" action="'.$self.'"><input type="hidden" name="token" value="'.$tok.'"><input type="hidden" name="action" value="updatestep"><input type="hidden" name="stepid" value="'.$sid.'">';
 				print '<input type="text" class="flat minwidth150" name="step_label" value="'.dol_escape_htmltag((string) $step->label).'" placeholder="'.dol_escape_htmltag($langs->trans('Label')).'"> ';
 				if ($resourceok && (int) $step->status === JobStep::STATUS_TODO) {
-					print $formresource->select_resource_list((int) $step->fk_resource, 'fk_resource', '', 1, 0, 0, array(), '', 0, 20, 'minwidth150').' ';
+					print $formresource->select_resource_list((int) $step->fk_resource, 'fk_resource', '', 1, 0, 0, array(), '', 2, 20, 'minwidth150').' ';
 				}
 				print '<label class="nowraponall">'.$langs->trans('JobPlannedMinutes').' <input type="number" min="0" class="flat width50 right" name="planned_minutes" value="'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '').'"></label> ';
 				print '<label class="nowraponall">'.$langs->trans('JobLabourMinutes').' <input type="number" min="0" class="flat width50 right" name="labour_minutes" value="'.($step->labour_minutes !== null && $step->labour_minutes !== '' ? (int) $step->labour_minutes : '').'"></label> ';
@@ -639,7 +639,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 			print $langs->trans('JobAddStep').': '.$form->selectarray('step_type', $types, JobStep::TYPE_PRINT, 0, 0, 0, '', 0, 0, 0, '', 'minwidth100');
 			print ' <input type="text" class="flat minwidth150" name="step_label" placeholder="'.dol_escape_htmltag($langs->trans('Label')).'">';
 			if ($resourceok) {
-				print ' '.$formresource->select_resource_list(0, 'fk_resource', '', 1, 0, 0, array(), '', 0, 20, 'minwidth150');
+				print ' '.$formresource->select_resource_list(0, 'fk_resource', '', 1, 0, 0, array(), '', 2, 20, 'minwidth150');
 			}
 			print ' <label class="nowraponall">'.$langs->trans('JobPlannedMinutes').' <input type="number" min="0" class="flat width50 right" name="planned_minutes"></label>';
 			print ' <label class="nowraponall">'.$langs->trans('JobLabourMinutes').' <input type="number" min="0" class="flat width50 right" name="labour_minutes"></label>';
@@ -680,7 +680,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 			print '<tr><td>'.$langs->trans($linefield === 'fk_propaldet' ? 'JobQuoteLine' : 'OrderLine').'</td><td>'.$form->selectarray($linefield, $lines, '', 1, 0, 0, '', 0, 0, 0, '', 'minwidth300').'</td></tr>';
 		}
 		print '<tr><td>'.$form->textwithpicto($langs->trans('ComponentRevision'), $langs->trans('JobRevisionRefHelp')).'</td><td><input type="text" class="flat minwidth200" name="revision_ref" placeholder="PRT-0001-A"></td></tr>';
-		print '<tr><td>'.$langs->trans('Product').'</td><td>'.$form->select_produits(0, 'fk_product', '', 0, 0, -1, 2, '', 0, array(), 0, '1', 0, 'minwidth300', 1).'</td></tr>';
+		print '<tr><td>'.$langs->trans('Product').'</td><td>'.$form->select_produits(0, 'fk_product', '', 0, 0, -1, 2, '', 0, array(), 0, '1', 0, 'minwidth300', 1, '', null, 1).'</td></tr>';
 		print '<tr><td>'.$langs->trans('Label').'</td><td><input type="text" class="flat minwidth300" name="output_label"></td></tr>';
 		print '<tr><td>'.$langs->trans('Qty').'</td><td><input type="text" class="flat width75" name="qty" placeholder="'.dol_escape_htmltag($langs->trans('JobQtyDefault')).'"></td></tr>';
 		print '<tr><td></td><td><label><input type="checkbox" name="expand" value="1"> '.$form->textwithpicto($langs->trans('JobExpandAssembly'), $langs->trans('JobExpandAssemblyHelp')).'</label></td></tr>';
@@ -721,7 +721,7 @@ function designtracePrintJobMaterialSummary($job)
 		$over = ($row['planned'] > 0 ? ($actual - $row['planned']) / $row['planned'] * 100 : 0);
 		print '<tr class="oddeven"><td>'.$product->getNomUrl(1).' <span class="opacitymedium">'.dol_escape_htmltag((string) $product->label).'</span></td>';
 		print '<td class="right">'.price2num($row['planned']).'</td><td class="right">'.price2num($row['used']).'</td><td class="right">'.price2num($row['waste']).'</td>';
-		print '<td class="right">'.($row['planned'] > 0 ? price(round($over, 1)).' %' : '').'</td>';
+		print '<td class="right">'.($row['planned'] > 0 && $actual > 0 ? price(round($over, 1)).' %' : '').'</td>';	// Nothing used yet: no overrun to show
 		print '<td class="right">'.price($row['cost_used'], 0, $langs, 1, -1, -1, $conf->currency).'</td><td class="right">'.price($row['cost_waste'], 0, $langs, 1, -1, -1, $conf->currency).'</td></tr>';
 		$totalused += $row['cost_used'];
 		$totalwaste += $row['cost_waste'];
