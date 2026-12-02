@@ -336,6 +336,8 @@ class JobAttempt extends DesignTraceJobPart
 		"qty_scrap" => array("type" => "double(24,8)", "label" => "JobQtyScrap", "enabled" => "1", 'position' => 60, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"machine_minutes" => array("type" => "integer", "label" => "JobMachineMinutes", "enabled" => "1", 'position' => 70, 'notnull' => 0, "visible" => "1"),
 		"labour_minutes" => array("type" => "integer", "label" => "JobLabourMinutes", "enabled" => "1", 'position' => 75, 'notnull' => 0, "visible" => "1"),
+		"fk_labour_service" => array("type" => "integer", "label" => "JobLabourService", "enabled" => "1", 'position' => 76, 'notnull' => 0, "visible" => "0"),
+		"labour_rate" => array("type" => "double(24,8)", "label" => "JobLabourRate", "enabled" => "1", 'position' => 77, 'notnull' => 0, "visible" => "0"),
 		"failure_reason" => array("type" => "varchar(32)", "label" => "JobFailureReason", "enabled" => "1", 'position' => 80, 'notnull' => 0, "visible" => "1"),
 		"note" => array("type" => "text", "label" => "Note", "enabled" => "1", 'position' => 90, 'notnull' => 0, "visible" => "1"),
 		"date_creation" => array("type" => "datetime", "label" => "DateCreation", "enabled" => "1", 'position' => 500, 'notnull' => 1, "visible" => "-2"),
@@ -352,6 +354,10 @@ class JobAttempt extends DesignTraceJobPart
 	public $machine_minutes;
 	/** @var ?int Hands-on minutes spent */
 	public $labour_minutes;
+	/** @var ?int Labour service when recorded */
+	public $fk_labour_service;
+	/** @var ?float Labour cost per hour when recorded */
+	public $labour_rate;
 	public $failure_reason;
 	public $note;
 	public $date_creation;

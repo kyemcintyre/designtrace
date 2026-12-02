@@ -276,6 +276,21 @@ class DesignTraceJobCost
 	}
 
 	/**
+	 * Labour service and cost per hour for a run: the step's service, else the default one; its cost price, else the
+	 * user's hourly rate, else the fallback rate
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	int		$serviceid	Step's labour service, 0 for the default one
+	 * @param	int		$userid		User doing the work
+	 * @return	array{service:int,rate:float}
+	 */
+	public static function resolveLabour($db, $serviceid, $userid)
+	{
+		$service = ((int) $serviceid > 0 ? (self::getLabourServices($db, array((int) $serviceid))[(int) $serviceid] ?? null) : self::getLabourService($db));
+		return array('service' => ($service ? $service['id'] : 0), 'rate' => ($service && $service['cost'] > 0 ? $service['cost'] : self::getLabourRate($db, $userid)));
+	}
+
+	/**
 	 * Labour of a job's steps that are not skipped: per step its planned minutes, the runs it took (at least 1, failed
 	 * ones left out) and its labour service (the step's own, else the default one)
 	 *
@@ -343,10 +358,12 @@ class DesignTraceJobCost
 		$p = $db->prefix();
 		$cost = array('material_used' => 0.0, 'material_waste' => 0.0, 'machine' => 0.0, 'machine_minutes' => 0, 'labour' => 0.0, 'labour_minutes' => 0, 'labour_services' => array(), 'total' => 0.0, 'machines' => array(), 'outputs' => array());
 
-		// Labour, at the cost price of its labour service, else the hourly rate of whoever recorded the run
-		$sql = "SELECT s.fk_output, s.fk_labour_service, a.fk_user_creat, SUM(COALESCE(a.labour_minutes, s.labour_minutes, 0)) as minutes FROM ".$p."designtrace_jobattempt as a";
+		// Labour, at the rate kept on each run when it was recorded; runs recorded before rates were kept: the cost price
+		// of the labour service, else the hourly rate of whoever recorded it
+		$sql = "SELECT s.fk_output, COALESCE(a.fk_labour_service, s.fk_labour_service) as fk_labour_service, a.fk_user_creat, a.labour_rate,";
+		$sql .= " SUM(COALESCE(a.labour_minutes, s.labour_minutes, 0)) as minutes FROM ".$p."designtrace_jobattempt as a";
 		$sql .= " INNER JOIN ".$p."designtrace_jobstep as s ON s.rowid = a.fk_step INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output";
-		$sql .= " WHERE o.fk_job = ".((int) $job->id)." GROUP BY s.fk_output, s.fk_labour_service, a.fk_user_creat";
+		$sql .= " WHERE o.fk_job = ".((int) $job->id)." GROUP BY s.fk_output, COALESCE(a.fk_labour_service, s.fk_labour_service), a.fk_user_creat, a.labour_rate";
 		$resql = $db->query($sql);
 		$labour = array();
 		while ($resql && ($obj = $db->fetch_object($resql))) {
@@ -356,7 +373,7 @@ class DesignTraceJobCost
 		$labourServices = self::getLabourServices($db, array_column($labour, 'fk_labour_service'));
 		foreach ($labour as $obj) {
 			$service = ((int) $obj->fk_labour_service > 0 ? ($labourServices[(int) $obj->fk_labour_service] ?? null) : $defaultLabour);
-			$rate = ($service && $service['cost'] > 0 ? $service['cost'] : self::getLabourRate($db, (int) $obj->fk_user_creat));
+			$rate = ($obj->labour_rate !== null ? (float) $obj->labour_rate : ($service && $service['cost'] > 0 ? $service['cost'] : self::getLabourRate($db, (int) $obj->fk_user_creat)));
 			$amount = (int) $obj->minutes / 60 * $rate;
 			$sid = ($service ? $service['id'] : 0);
 			$cost['labour_services'][$sid]['minutes'] = ($cost['labour_services'][$sid]['minutes'] ?? 0) + (int) $obj->minutes;

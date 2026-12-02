@@ -387,6 +387,21 @@ class JobCostTest extends DesignTraceTestCase
 		$cost = DesignTraceJobCost::getCost($job);
 		$this->assertEqualsWithDelta(45.0 + 25.0, $cost['labour'], 0.001, '30 min at the service\'s cost price 50, not the user\'s 45');
 		$this->assertEqualsWithDelta(25.0, $cost['labour_services'][(int) $painting->id]['cost'] ?? 0, 0.001);
+
+		// Each run keeps the service and rate it was recorded at: later price or setup changes never re-cost it
+		$this->db->query("UPDATE ".$this->db->prefix()."product SET cost_price = 80 WHERE rowid = ".((int) $painting->id));
+		$this->setConst('DESIGNTRACE_LABOUR_RATE', '99');
+		$this->db->query("UPDATE ".$this->db->prefix()."user SET thm = 60 WHERE rowid = ".((int) $sander->id));
+		$this->assertEqualsWithDelta(70.0, DesignTraceJobCost::getCost($job)['labour'], 0.001, 'Same cost as when it was done');
+
+		// Only a service can be a step's labour service
+		$plate = new Product($this->db);
+		$plate->ref = 'ZZ-PLATE-'.mt_rand(10000, 99999);
+		$plate->label = 'ZZ plate';
+		$plate->type = Product::TYPE_PRODUCT;
+		$this->assertOk($plate->create($this->user), $plate, 'Create product');
+		$this->assertSame(-1, $job->addStep($this->user, $output, 'ZZ Wrong', JobStep::TYPE_PAINT, 0, null, 10, $plate->id));
+		$this->assertStringContainsString('must be a service', (string) $job->error);
 	}
 
 	public function testEstimateLabourServiceAndSuggestedPrice()

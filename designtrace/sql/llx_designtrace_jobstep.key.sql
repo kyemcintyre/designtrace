@@ -29,3 +29,5 @@ ALTER TABLE llx_designtrace_jobstep ADD INDEX idx_designtrace_jobstep_queue (fk_
 ALTER TABLE llx_designtrace_jobstep ADD COLUMN labour_minutes integer;
 ALTER TABLE llx_designtrace_jobattempt ADD COLUMN labour_minutes integer;
 ALTER TABLE llx_designtrace_jobstep ADD COLUMN fk_labour_service integer;
+ALTER TABLE llx_designtrace_jobattempt ADD COLUMN fk_labour_service integer;
+ALTER TABLE llx_designtrace_jobattempt ADD COLUMN labour_rate double(24,8);

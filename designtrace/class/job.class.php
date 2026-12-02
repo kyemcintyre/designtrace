@@ -949,7 +949,14 @@ class Job extends CommonObject
 		$step->fk_resource = ((int) $fkResource > 0 ? (int) $fkResource : null);
 		$step->planned_minutes = ($plannedMinutes === null || $plannedMinutes === '' ? null : max(0, (int) $plannedMinutes));
 		$step->labour_minutes = ($labourMinutes === null || $labourMinutes === '' ? null : max(0, (int) $labourMinutes));
-		$step->fk_labour_service = ((int) $labourService > 0 ? (int) $labourService : null);
+		$step->fk_labour_service = null;
+		if ((int) $labourService > 0) {
+			dol_include_once('/designtrace/class/jobcost.class.php');
+			if (!DesignTraceJobCost::getLabourServices($this->db, array((int) $labourService))) {
+				return $this->setErrorAndFail($langs->trans('ErrorJobLabourNotService'));
+			}
+			$step->fk_labour_service = (int) $labourService;
+		}
 		$step->status = JobStep::STATUS_TODO;
 		$step->position = $this->nextPosition('designtrace_jobstep', 'fk_output', (int) $output->id);
 		if ($step->create($user) <= 0) {
@@ -1157,6 +1164,11 @@ class Job extends CommonObject
 		$attempt->pct_complete = ($result === JobAttempt::RESULT_SUCCESS ? 100 : min(100, max(0, (int) ($data['pct_complete'] ?? 0))));
 		$attempt->machine_minutes = (isset($data['machine_minutes']) && $data['machine_minutes'] !== '' ? max(0, (int) $data['machine_minutes']) : null);
 		$attempt->labour_minutes = (isset($data['labour_minutes']) && $data['labour_minutes'] !== '' ? max(0, (int) $data['labour_minutes']) : null);
+		// Labour service and its cost per hour as they are now, so later setup or price changes never re-cost this run
+		dol_include_once('/designtrace/class/jobcost.class.php');
+		$labour = DesignTraceJobCost::resolveLabour($this->db, (int) $step->fk_labour_service, (int) $user->id);
+		$attempt->fk_labour_service = ($labour['service'] > 0 ? $labour['service'] : null);
+		$attempt->labour_rate = $labour['rate'];
 		$attempt->failure_reason = (string) ($data['failure_reason'] ?? '');
 		$attempt->note = trim((string) ($data['note'] ?? ''));
 		if ($result === JobAttempt::RESULT_SUCCESS) {

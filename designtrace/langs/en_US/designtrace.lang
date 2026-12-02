@@ -1199,3 +1199,5 @@ ErrorJobPriceNoLine = Only an output made from a line of the job's quote or orde
 ErrorJobPriceNothing = Nothing to price: add steps, materials or planned minutes first.
 JobLabourService = Labour service
 JobLabourServiceDefault = Default labour service
+JobLabourRate = Labour cost per hour
+ErrorJobLabourNotService = The labour service must be a service of this company.

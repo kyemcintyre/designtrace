@@ -607,9 +607,10 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   line of the same service).
   **Labour**: step `labour_minutes` (planned hands-on minutes per run, any step type) and `fk_labour_service` (a Dolibarr
   service, picked on the step form; empty = the default `DESIGNTRACE_LABOUR_SERVICE`, picked in the setup; an old
-  reference value still resolves), both kept in route templates; attempt `labour_minutes` (actual; empty = the plan).
-  Cost = minutes × the service's **cost price**, else the recording user's hourly rate (core `user.thm`), else
-  `DESIGNTRACE_LABOUR_RATE` (`getLabourRate()`); in `getCost()` (`labour`, `labour_minutes`, `labour_services` per service,
+  reference value still resolves; `addStep()` refuses anything but a service of the entity), both kept in route
+  templates; attempt `labour_minutes` (actual; empty = the plan). Cost = minutes × the service's **cost price**, else the
+  recording user's hourly rate (core `user.thm`), else `DESIGNTRACE_LABOUR_RATE` (`resolveLabour()`), **frozen on the
+  attempt** when recorded (`jobattempt.fk_labour_service`, `labour_rate`; older attempts without them are costed live); in `getCost()` (`labour`, `labour_minutes`, `labour_services` per service,
   per output). Charged at the service's **sale price for the customer** (price level, customer prices): `getTimeCharges()` =
   machine charges + one entry per labour service under `labourKey()` (minus the service id, also `jobdocline.fk_resource`),
   so "Add machine and labour time" puts one line per labour service. No bill extra for labour overruns.
