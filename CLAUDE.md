@@ -622,8 +622,10 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   **Estimate** (`getEstimate()`, block "Estimate and suggested price" on billable jobs, drafts included): per step, planned
   materials at PMP else cost price, machine minutes at the hourly rate, labour minutes at the default labour rate, × expected
   runs 1 / (1 − the machine's failure rate over 12 months, `fetchEstimatorStats()`, capped at 0.9); the extra is the failure
-  allowance. Price: machine/labour time at their services for the customer (left out when already on its own line of the
-  job's document, `separate`), the rest at cost + `DESIGNTRACE_JOB_MARKUP` %. "Set on <ref>" (`applySuggestedPrice()`, draft
+  allowance. Price: machine/labour time at their services and materials at their sale price, all for the customer
+  (`applyCustomerPrices()`: price levels, customer prices; time left out when already on its own line of the job's
+  document, `separate`); anything without a price (material not for sale, machine/labour without a service) at cost +
+  `DESIGNTRACE_JOB_MARKUP` %. Kye's Dolibarr uses price levels (multiprices). "Set on <ref>" (`applySuggestedPrice()`, draft
   quote/order, job write + create right) puts the unit price on the output's quote/order line, keeping everything else.
   Settings under "Production jobs: labour and pricing". Quote cards show "Last job cost" per linked revision (`getLastUnitCost()`: last
   Done/Closed job with good parts of it). Tests: `JobCostTest`.

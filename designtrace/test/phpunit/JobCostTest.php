@@ -397,7 +397,7 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertEqualsWithDelta(15.0, $e['labour'], 0.001, '30 min at 30 an hour');
 		$this->assertEqualsWithDelta(35.0, $e['cost'], 0.001);
 		$this->assertEqualsWithDelta(0.0, $e['allowance'], 0.001, 'No machine, no failure history');
-		$this->assertEqualsWithDelta(30.0 + 30.0, $e['price'], 0.001, 'Resin + 50 %, labour at the service\'s 60 an hour');
+		$this->assertEqualsWithDelta(30.0 + 30.0, $e['price'], 0.001, 'Resin not for sale: cost + 50 %; labour at the service\'s 60 an hour');
 		$this->assertEqualsWithDelta(20.0, $e['unit_price'], 0.001);
 
 		// Onto the quote line it makes
@@ -436,5 +436,38 @@ class JobCostTest extends DesignTraceTestCase
 		designtracePrintJobCost($job, $this->user);
 		$html = ob_get_clean();
 		$this->assertStringContainsString('applyprice', $html, 'The estimate block with its button');
+	}
+
+	public function testEstimateSellsMaterialsAtTheCustomersPriceLevel()
+	{
+		$this->setConst('PRODUIT_MULTIPRICES', '1');
+		$this->setConst('PRODUIT_MULTIPRICES_LIMIT', '2');
+		$this->setConst('DESIGNTRACE_JOB_MARKUP', '50');
+		$filament = new Product($this->db);
+		$filament->ref = 'ZZ-PETG-'.mt_rand(10000, 99999);
+		$filament->label = 'ZZ PETG (g)';
+		$filament->type = Product::TYPE_PRODUCT;
+		$this->assertOk($filament->create($this->user), $filament, 'Create product');
+		$this->db->query("UPDATE ".$this->db->prefix()."product SET cost_price = 0.02, pmp = 0 WHERE rowid = ".((int) $filament->id));
+		$this->assertOk($filament->updatePrice(0.10, 'HT', $this->user, 0, 0, 1), $filament, 'Level 1 price');
+		$this->assertOk($filament->updatePrice(0.08, 'HT', $this->user, 0, 0, 2), $filament, 'Level 2 price');
+
+		$customer = $this->newCustomer();
+		$this->db->query("UPDATE ".$this->db->prefix()."societe SET price_level = 2 WHERE rowid = ".((int) $customer->id));
+		$quote = $this->newQuote($customer->id, false);
+		$this->assertGreaterThan(0, $quote->addline('ZZ bracket', 1, 2, 0), (string) $quote->error);
+		$quote->fetch($quote->id);
+		$job = $this->newJob(Job::TYPE_ORDER, array('fk_propal' => $quote->id));
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_QUOTE_LINE, 'fk_propaldet' => $quote->lines[0]->id));
+		$step = $job->addStep($this->user, $output, 'ZZ Print', JobStep::TYPE_PRINT);
+		$this->assertIsObject($job->addMaterial($this->user, $step, $filament->id, 100), (string) $job->error);
+
+		$e = DesignTraceJobCost::getEstimate($job)['outputs'][(int) $output->id];
+		$this->assertEqualsWithDelta(2.0, $e['material'], 0.001, 'Cost: 100 g at the cost price');
+		$this->assertEqualsWithDelta(8.0, $e['price'], 0.001, 'Price: 100 g at the customer\'s level 2 price, no markup');
+		$this->assertEqualsWithDelta(4.0, $e['unit_price'], 0.001);
+
+		$this->db->query("UPDATE ".$this->db->prefix()."societe SET price_level = 1 WHERE rowid = ".((int) $customer->id));
+		$this->assertEqualsWithDelta(10.0, DesignTraceJobCost::getEstimate($job)['outputs'][(int) $output->id]['price'], 0.001, 'Level 1');
 	}
 }
