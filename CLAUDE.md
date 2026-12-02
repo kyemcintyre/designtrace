@@ -340,7 +340,8 @@ All three objects have `entity` (multicompany) and extrafields, and ref unique p
   chosen when invoicing time, or one task per rate).
 - **Project overview** (hook context `projectOverview`): `completeListOfReferent` adds designs, components and production
   jobs of the project (by `fk_project`, no amounts: `printOverviewProfit` keeps them out of the profit table),
-  `getElementList` hides confidential designs and their components from users who cannot see them.
+  `getElementList` hides confidential designs and their components from users who cannot see them. Listed only:
+  `exclude_select_element` keeps core's "link an existing element" select off them.
 - **Web portal 3D viewer**: "View in 3D" next to STL, OBJ and 3MF files (`DesignTraceClientAccess::isPortalViewable()`) on
   the Design files page opens `action=viewer`, which loads `js/viewer3d.min.js` (three.js r187 + loaders, MIT, bundled with
   esbuild from `build/viewer3d/`: `npm install && npm run build` there; the folder is not shipped). It fetches the file from
@@ -348,7 +349,7 @@ All three objects have `entity` (multicompany) and extrafields, and ref unique p
   presigned URL, so the bucket must allow the portal's origin in its CORS rules). STEP/IGES stay download only.
 - **3D viewer**: `GET .../files/{fileid}/link?purpose=view` (3D formats only): signed with the view
   flag, served inline, `Access-Control-Allow-Origin` for `DESIGNTRACE_VIEWER_ORIGINS`, logged with
-  channel `viewer`. No viewer inside Dolibarr's Web portal.
+  channel `viewer` (for the My workshop viewer; Dolibarr's Web portal has its own, above).
 - Print settings (layer height... filament) were removed: MRP data, kept in the slicer project.
 - Not yet: per-type prefix settings (prefixes are fixed in the standard rules; the generated
   "advanced" mask rules ignore type); release gated on customer approval of a proof; STEP/IGES in

@@ -88,6 +88,9 @@ class ConfidentialTest extends DesignTraceTestCase
 		$actions->completeListOfReferent(array('context' => 'projectOverview'), $object, $action, $hooks);
 		$this->assertSame(array('designtrace_design', 'designtrace_component', 'designtrace_job'), array_keys($actions->results));
 		$this->assertSame('fk_project', $actions->results['designtrace_job']['project_field']);
+		foreach ($actions->results as $table => $referent) {
+			$this->assertSame($table, $referent['exclude_select_element'], $table.': listed only, never linked from the overview');
+		}
 		$this->assertTrue((bool) $actions->results['designtrace_design']['test']);
 		$this->assertSame(1, $actions->printOverviewProfit(array('key' => 'designtrace_job'), $object, $action, $hooks), 'No amounts in the profit table');
 		$this->assertSame(0, $actions->printOverviewProfit(array('key' => 'propal'), $object, $action, $hooks));

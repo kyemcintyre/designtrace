@@ -712,14 +712,16 @@ class ActionsDesignTrace extends CommonHookActions
 		dol_include_once('/designtrace/class/design.class.php');
 		dol_include_once('/designtrace/class/component.class.php');
 		dol_include_once('/designtrace/class/job.class.php');
+		// Listed only: core's "link an existing element" select would set fk_project directly (no checks, confidential
+		// designs offered) and filters on fk_soc, which components do not have
 		$common = array('datefieldname' => 'date_creation', 'disableamount' => 1, 'nototal' => 1, 'lang' => 'designtrace@designtrace', 'project_field' => 'fk_project', 'urlnew' => '', 'testnew' => 0);
 		return array(
 			'designtrace_design' => array('name' => 'Designs', 'title' => 'ListDesignsAssociatedProject', 'class' => 'Design', 'table' => 'designtrace_design',
-				'test' => $user->hasRight('designtrace', 'design', 'read')) + $common,
+				'exclude_select_element' => 'designtrace_design', 'test' => $user->hasRight('designtrace', 'design', 'read')) + $common,
 			'designtrace_component' => array('name' => 'Components', 'title' => 'ListComponentsAssociatedProject', 'class' => 'Component', 'table' => 'designtrace_component',
-				'test' => $user->hasRight('designtrace', 'component', 'read')) + $common,
+				'exclude_select_element' => 'designtrace_component', 'test' => $user->hasRight('designtrace', 'component', 'read')) + $common,
 			'designtrace_job' => array('name' => 'Jobs', 'title' => 'ListJobsAssociatedProject', 'class' => 'Job', 'table' => 'designtrace_job',
-				'test' => $user->hasRight('designtrace', 'job', 'read')) + $common,
+				'exclude_select_element' => 'designtrace_job', 'test' => $user->hasRight('designtrace', 'job', 'read')) + $common,
 		);
 	}
 

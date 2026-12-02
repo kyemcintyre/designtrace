@@ -1208,3 +1208,4 @@ WebPortalView3D = View in 3D
 WebPortalView3DLoading = Loading the model...
 WebPortalView3DError = The model could not be shown here. You can still download it.
 WebPortalView3DHelp = Drag to turn it, scroll or pinch to zoom, right-drag to move it.
+ErrorDesignNumberingFailed = Could not get the next design number: check the design numbering rule in the module setup.
