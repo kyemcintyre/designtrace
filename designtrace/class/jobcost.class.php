@@ -887,6 +887,12 @@ class DesignTraceJobCost
 			$actual[(int) $obj->fk_product] = (float) $obj->qty;
 		}
 		require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
+		// Sale prices for this customer (price levels, customer prices), as the estimate and machine time use
+		$sale = array();
+		foreach (array_keys($actual) as $pid) {
+			$sale[$pid] = array('id' => (int) $pid, 'ref' => '', 'label' => '', 'price' => 0.0);
+		}
+		$sale = self::applyCustomerPrices($db, $sale, (int) $job->fk_soc);
 		foreach ($actual as $pid => $qty) {
 			$key = self::chargeKey(self::KIND_MATERIAL, $pid);
 			$over = round($qty - ($planned[$pid] ?? 0.0) - ($decided[$key] ?? 0.0), 4);
@@ -895,7 +901,8 @@ class DesignTraceJobCost
 			}
 			$product = new Product($db);
 			$product->fetch($pid);
-			$price = ((float) $product->price > 0 ? (float) $product->price : (float) $product->pmp);
+			$customerPrice = (float) ($sale[$pid]['price'] ?? 0.0);
+			$price = ($customerPrice > 0 ? $customerPrice : ((float) $product->price > 0 ? (float) $product->price : (float) $product->pmp));
 			$suggestions[$key] = array('key' => $key, 'kind' => self::KIND_MATERIAL, 'fk_product' => $pid, 'fk_resource' => 0, 'qty' => $over,
 				'planned' => ($planned[$pid] ?? 0.0), 'actual' => $qty, 'unit_price' => $price,
 				'label' => $langs->trans('JobChargeMaterial', $job->ref, $product->ref.' '.$product->label));

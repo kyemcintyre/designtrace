@@ -152,6 +152,15 @@ class JobCostTest extends DesignTraceTestCase
 		if (isModEnabled('stock')) {
 			$this->assertEqualsWithDelta(5.0, $suggestions[$materialKey]['qty'] ?? 0, 0.001, '15 g against 10 for the one good run');
 			$this->assertEqualsWithDelta(1.5, $suggestions[$materialKey]['unit_price'], 0.001, 'No sale price: the average cost');
+
+			// For sale with price levels: the overrun is priced at the customer's level, like the estimate
+			$this->setConst('PRODUIT_MULTIPRICES', '1');
+			$this->setConst('PRODUIT_MULTIPRICES_LIMIT', '2');
+			$this->assertOk($filament->updatePrice(4.0, 'HT', $this->user, 0, 0, 1), $filament, 'Level 1 price');
+			$this->assertOk($filament->updatePrice(3.0, 'HT', $this->user, 0, 0, 2), $filament, 'Level 2 price');
+			$this->db->query("UPDATE ".$this->db->prefix()."societe SET price_level = 2 WHERE rowid = ".((int) $job->fk_soc));
+			$this->assertEqualsWithDelta(3.0, DesignTraceJobCost::getSuggestedCharges($job)[$materialKey]['unit_price'] ?? 0, 0.001, 'Level 2, not the level 1 price');
+			$this->setConst('PRODUIT_MULTIPRICES', null);
 		}
 		if ($machine) {
 			$this->assertEqualsWithDelta(30.0, $suggestions[$machineKey]['qty'] ?? 0, 0.001, '60 min against 30');
