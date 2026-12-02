@@ -617,7 +617,8 @@ class DesignTraceJobCost
 	 * else cost price), planned machine minutes at the machine's hourly rate and planned labour minutes at the default
 	 * labour rate, all scaled by the runs it is expected to take (1 / (1 - the machine's failure rate over the last 12
 	 * months), failures counted as fully lost). Price: machine and labour time at their services' prices for the
-	 * customer, everything else at cost + DESIGNTRACE_JOB_MARKUP %. Time already on its own line of the job's quote or
+	 * customer, materials at their sale price for the customer (price levels, customer prices), anything without a
+	 * price (a material not for sale, a machine or labour without a service) at cost + DESIGNTRACE_JOB_MARKUP %. Time already on its own line of the job's quote or
 	 * order ("Add machine and labour time") is left out of the price, so it is not charged twice.
 	 *
 	 * @param	Job		$job	Job
@@ -642,17 +643,33 @@ class DesignTraceJobCost
 		$sql .= " INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output WHERE o.fk_job = ".((int) $job->id)." AND s.status <> ".JobStep::STATUS_SKIPPED;
 		$resql = $db->query($sql);
 		while ($resql && ($obj = $db->fetch_object($resql))) {
-			$steps[(int) $obj->rowid] = array('output' => (int) $obj->fk_output, 'resource' => (int) $obj->fk_resource, 'machine_min' => (int) $obj->planned_minutes, 'labour_min' => (int) $obj->labour_minutes, 'material' => 0.0);
+			$steps[(int) $obj->rowid] = array('output' => (int) $obj->fk_output, 'resource' => (int) $obj->fk_resource, 'machine_min' => (int) $obj->planned_minutes, 'labour_min' => (int) $obj->labour_minutes, 'material' => 0.0, 'material_price' => 0.0);
 		}
 		if (!$steps) {
 			return $estimate;
 		}
-		$sql = "SELECT m.fk_step, m.qty_planned, pr.pmp, pr.cost_price FROM ".$p."designtrace_jobmaterial as m LEFT JOIN ".$p."product as pr ON pr.rowid = m.fk_product";
+		// Materials: cost at the average cost (else cost price), price at their sale price for the customer (price
+		// levels, customer prices), else cost + markup
+		$factor = 1 + $markup / 100;
+		$sql = "SELECT m.fk_step, m.fk_product, m.qty_planned, pr.pmp, pr.cost_price, pr.price FROM ".$p."designtrace_jobmaterial as m LEFT JOIN ".$p."product as pr ON pr.rowid = m.fk_product";
 		$sql .= " WHERE m.fk_step IN (".$db->sanitize(implode(',', array_keys($steps))).")";
 		$resql = $db->query($sql);
+		$materials = array();
 		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$materials[] = $obj;
+		}
+		$sale = array();
+		foreach ($materials as $obj) {
+			if ((int) $obj->fk_product > 0 && !isset($sale[(int) $obj->fk_product])) {
+				$sale[(int) $obj->fk_product] = array('id' => (int) $obj->fk_product, 'ref' => '', 'label' => '', 'price' => (float) $obj->price);
+			}
+		}
+		$sale = self::applyCustomerPrices($db, $sale, (int) $job->fk_soc);
+		foreach ($materials as $obj) {
 			$unit = ((float) $obj->pmp > 0 ? (float) $obj->pmp : (float) $obj->cost_price);
+			$price = (float) ($sale[(int) $obj->fk_product]['price'] ?? 0.0);
 			$steps[(int) $obj->fk_step]['material'] += (float) $obj->qty_planned * $unit;
+			$steps[(int) $obj->fk_step]['material_price'] += (float) $obj->qty_planned * ($price > 0 ? $price : $unit * $factor);
 		}
 
 		// Failure rates of the machines over the last 12 months
@@ -682,13 +699,12 @@ class DesignTraceJobCost
 			$estimate['separate'][] = (int) $obj->fk_resource;
 		}
 
-		$factor = 1 + $markup / 100;
 		foreach ($steps as $s) {
 			$runs = 1 / (1 - ($failure[$s['resource']] ?? 0.0));
 			$machineCost = $s['machine_min'] / 60 * ($s['resource'] > 0 ? (float) ($rates[$s['resource']] ?? 0.0) : 0.0);
 			$labourCost = $s['labour_min'] / 60 * $labourRate;
 			$runCost = $s['material'] + $machineCost + $labourCost;
-			$price = $s['material'] * $runs * $factor;
+			$price = $s['material_price'] * $runs;
 			if ($s['resource'] > 0 && isset($services[$s['resource']])) {
 				$price += (in_array($s['resource'], $estimate['separate'], true) ? 0.0 : $s['machine_min'] / 60 * $runs * $services[$s['resource']]['price']);
 			} else {
