@@ -1492,7 +1492,7 @@ class Job extends CommonObject
 		$numbering = new $classname();
 		'@phan-var-force ModeleNumRefJob $numbering';
 		$ref = $numbering->getNextValue($this);
-		if ($ref == '' || $ref == '-1') {
+		if (empty($ref) || $ref == '-1') {	// A mask model returns 0 when no mask is set up
 			$this->setErrorAndFail($numbering->error ?: $langs->trans('ErrorJobNumbering', $classname));
 			return '';
 		}
