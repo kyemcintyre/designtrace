@@ -58,6 +58,8 @@ CREATE TABLE llx_designtrace_jobattempt(
 	qty_scrap double(24,8) DEFAULT 0 NOT NULL,
 	machine_minutes integer,
 	labour_minutes integer,					-- hands-on minutes actually spent
+	fk_labour_service integer,				-- labour service when it was recorded (step's own, else the default)
+	labour_rate double(24,8),				-- labour cost per hour when it was recorded (kept, so later setup changes never re-cost it)
 	failure_reason varchar(32),
 	note text,
 	date_creation datetime NOT NULL,
