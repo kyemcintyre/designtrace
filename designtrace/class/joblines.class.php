@@ -214,6 +214,7 @@ class JobStep extends DesignTraceJobPart
 		"planned_minutes" => array("type" => "integer", "label" => "JobPlannedMinutes", "enabled" => "1", 'position' => 60, 'notnull' => 0, "visible" => "1"),
 		"labour_minutes" => array("type" => "integer", "label" => "JobLabourMinutes", "enabled" => "1", 'position' => 65, 'notnull' => 0, "visible" => "1"),
 		"fk_labour_service" => array("type" => "integer:Product:product/class/product.class.php", "label" => "JobLabourService", "enabled" => "1", 'position' => 66, 'notnull' => 0, "visible" => "1"),
+		"fk_machine_service" => array("type" => "integer:Product:product/class/product.class.php", "label" => "JobMachineService", "enabled" => "1", 'position' => 67, 'notnull' => 0, "visible" => "1"),
 		"status" => array("type" => "integer", "label" => "Status", "enabled" => "1", 'position' => 70, 'notnull' => 1, "visible" => "1", "default" => "0"),
 		"queue_position" => array("type" => "integer", "label" => "JobQueuePosition", "enabled" => "1", 'position' => 75, 'notnull' => 0, "visible" => "0"),
 		"date_start" => array("type" => "datetime", "label" => "DateStart", "enabled" => "1", 'position' => 80, 'notnull' => 0, "visible" => "1"),
@@ -233,6 +234,8 @@ class JobStep extends DesignTraceJobPart
 	public $labour_minutes;
 	/** @var ?int Labour service (product), empty = DESIGNTRACE_LABOUR_SERVICE */
 	public $fk_labour_service;
+	/** @var ?int Service the machine time is charged with (product), empty = the machine's own */
+	public $fk_machine_service;
 	public $status;
 	public $queue_position;
 	public $date_start;

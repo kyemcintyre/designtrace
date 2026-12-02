@@ -19,5 +19,6 @@ CREATE TABLE llx_designtrace_jobdocline(
 	fk_job integer NOT NULL,
 	element varchar(16) NOT NULL,			-- propal or commande
 	fk_line integer NOT NULL,				-- propaldet or commandedet rowid
-	fk_resource integer NOT NULL
+	fk_resource integer NOT NULL,			-- machine (> 0) or minus the labour service
+	chargekey varchar(64)					-- m:<machine>:<service> or l:<service> (DesignTraceJobCost::machineKey()/labourKey())
 ) ENGINE=innodb;

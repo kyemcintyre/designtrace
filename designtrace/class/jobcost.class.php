@@ -44,15 +44,48 @@ class DesignTraceJobCost
 	const SERVICE_FIELD = 'designtrace_billing_service';
 
 	/**
-	 * Key of a labour service among time charges and time lines (jobdocline.fk_resource): minus its product id, so it
-	 * never clashes with a machine (resource ids > 0)
+	 * Key of a labour service among time charges and time lines (jobdocline.chargekey)
 	 *
 	 * @param	int		$serviceid	Labour service (product id)
-	 * @return	int
+	 * @return	string
 	 */
 	public static function labourKey($serviceid)
 	{
-		return -abs((int) $serviceid);
+		return 'l:'.abs((int) $serviceid);
+	}
+
+	/**
+	 * Key of a machine's time charged with one service among time charges and time lines (jobdocline.chargekey): a
+	 * machine runs steps charged with different services (standard, engineering-grade...), each its own line
+	 *
+	 * @param	int		$resourceid		Machine (resource id)
+	 * @param	int		$serviceid		Service its time is charged with
+	 * @return	string
+	 */
+	public static function machineKey($resourceid, $serviceid)
+	{
+		return 'm:'.((int) $resourceid).':'.((int) $serviceid);
+	}
+
+	/**
+	 * Charge key of a time line already on a document: its stored key, else (lines added before keys were stored) the
+	 * labour service (negative fk_resource) or the machine with its own service
+	 *
+	 * @param	DoliDB		$db		Database handler
+	 * @param	stdClass	$obj	jobdocline row (chargekey, fk_resource)
+	 * @return	string
+	 */
+	public static function docLineKey($db, $obj)
+	{
+		if (!empty($obj->chargekey)) {
+			return (string) $obj->chargekey;
+		}
+		$rid = (int) $obj->fk_resource;
+		if ($rid < 0) {
+			return self::labourKey(-$rid);
+		}
+		$services = self::getMachineServices($db, array($rid));
+		return self::machineKey($rid, (int) ($services[$rid]['id'] ?? 0));
 	}
 
 	/** @var string Last error */
@@ -184,23 +217,41 @@ class DesignTraceJobCost
 	{
 		$db = $job->db;
 		$p = $db->prefix();
-		$sql = "SELECT s.fk_resource, s.planned_minutes,";
+		$sql = "SELECT s.fk_resource, s.fk_machine_service, s.planned_minutes,";
 		$sql .= " (SELECT COUNT(a.rowid) FROM ".$p."designtrace_jobattempt as a WHERE a.fk_step = s.rowid AND a.result <> ".JobAttempt::RESULT_FAILED.") as runs_ok";
 		$sql .= " FROM ".$p."designtrace_jobstep as s INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output";
 		$sql .= " WHERE o.fk_job = ".((int) $job->id)." AND s.fk_resource > 0 AND s.planned_minutes > 0 AND s.status <> ".JobStep::STATUS_SKIPPED;
-		$minutes = array();
+		$sql .= " ORDER BY s.rowid";
+		$rows = array();
 		$resql = $db->query($sql);
 		while ($resql && ($obj = $db->fetch_object($resql))) {
-			$minutes[(int) $obj->fk_resource] = ($minutes[(int) $obj->fk_resource] ?? 0) + (int) $obj->planned_minutes * max(1, (int) $obj->runs_ok);
+			$rows[] = $obj;
 		}
-		$services = self::applyCustomerPrices($db, self::getMachineServices($db, array_keys($minutes)), (int) $job->fk_soc);
-		$charges = array();
-		foreach ($minutes as $rid => $min) {
-			if (!isset($services[$rid])) {
+		// Each step's service: its own, else its machine's
+		$machineServices = self::getMachineServices($db, array_unique(array_map(function ($o) {
+			return (int) $o->fk_resource;
+		}, $rows)));
+		$minutes = array();
+		$serviceIds = array();
+		foreach ($rows as $obj) {
+			$rid = (int) $obj->fk_resource;
+			$sid = ((int) $obj->fk_machine_service > 0 ? (int) $obj->fk_machine_service : (int) ($machineServices[$rid]['id'] ?? 0));
+			if ($sid <= 0) {
 				continue;
 			}
-			$hours = round($min / 60, 2);
-			$charges[$rid] = array('minutes' => $min, 'hours' => $hours, 'service' => $services[$rid], 'amount' => $hours * $services[$rid]['price']);
+			$key = self::machineKey($rid, $sid);
+			$minutes[$key] = array('resource' => $rid, 'service' => $sid, 'minutes' => ($minutes[$key]['minutes'] ?? 0) + (int) $obj->planned_minutes * max(1, (int) $obj->runs_ok));
+			$serviceIds[$sid] = $sid;
+		}
+		$services = self::applyCustomerPrices($db, self::getLabourServices($db, $serviceIds), (int) $job->fk_soc);
+		$charges = array();
+		foreach ($minutes as $key => $m) {
+			if (!isset($services[$m['service']])) {
+				continue;
+			}
+			$hours = round($m['minutes'] / 60, 2);
+			$charges[$key] = array('kind' => 'machine', 'resource' => $m['resource'], 'minutes' => $m['minutes'], 'hours' => $hours, 'service' => $services[$m['service']],
+				'amount' => $hours * $services[$m['service']]['price']);
 		}
 		return $charges;
 	}
@@ -336,7 +387,7 @@ class DesignTraceJobCost
 		foreach ($minutes as $sid => $min) {
 			if (isset($services[$sid]) && $services[$sid]['price'] > 0) {
 				$hours = round($min / 60, 2);
-				$charges[self::labourKey($sid)] = array('minutes' => $min, 'hours' => $hours, 'service' => $services[$sid], 'amount' => $hours * $services[$sid]['price']);
+				$charges[self::labourKey($sid)] = array('kind' => 'labour', 'resource' => 0, 'minutes' => $min, 'hours' => $hours, 'service' => $services[$sid], 'amount' => $hours * $services[$sid]['price']);
 			}
 		}
 		return $charges;
@@ -600,11 +651,15 @@ class DesignTraceJobCost
 		$fk = ($element === 'propal' ? 'fk_propal' : 'fk_commande');
 		// Lines this job already put on the document, per machine
 		$existing = array();
-		$sql = "SELECT l.rowid, l.fk_line, l.fk_resource FROM ".$db->prefix()."designtrace_jobdocline as l INNER JOIN ".$db->prefix().$table." as d ON d.rowid = l.fk_line AND d.".$fk." = ".$docid;
+		$sql = "SELECT l.rowid, l.fk_line, l.fk_resource, l.chargekey FROM ".$db->prefix()."designtrace_jobdocline as l INNER JOIN ".$db->prefix().$table." as d ON d.rowid = l.fk_line AND d.".$fk." = ".$docid;
 		$sql .= " WHERE l.fk_job = ".((int) $job->id)." AND l.element = '".$db->escape($element)."'";
 		$resql = $db->query($sql);
+		$rows = array();
 		while ($resql && ($obj = $db->fetch_object($resql))) {
-			$existing[(int) $obj->fk_resource] = array('map' => (int) $obj->rowid, 'line' => (int) $obj->fk_line);
+			$rows[] = $obj;
+		}
+		foreach ($rows as $obj) {
+			$existing[self::docLineKey($db, $obj)] = array('map' => (int) $obj->rowid, 'line' => (int) $obj->fk_line);
 		}
 		if (!$charges && !$existing) {
 			return self::fail($langs->trans('ErrorJobMachineLinesNone'));
@@ -623,9 +678,9 @@ class DesignTraceJobCost
 			}
 			$done++;
 		}
-		foreach ($charges as $rid => $charge) {
-			$desc = ((int) $rid < 0 ? $langs->transnoentities('JobLabourLine', $charge['service']['label'], $job->ref, $charge['minutes']) : $langs->transnoentities('JobMachineLine', self::machineRef($db, $rid), $charge['minutes']));
-			$lineid = (int) ($existing[$rid]['line'] ?? 0);
+		foreach ($charges as $key => $charge) {
+			$desc = ($charge['kind'] === 'labour' ? $langs->transnoentities('JobLabourLine', $charge['service']['label'], $job->ref, $charge['minutes']) : $langs->transnoentities('JobMachineLine', self::machineRef($db, $charge['resource']), $charge['minutes']));
+			$lineid = (int) ($existing[$key]['line'] ?? 0);
 			if ($lineid > 0) {
 				// Keep the line's price, discount and tax (staff may have changed them): the hours and text follow the plan
 				$resql = $db->query("SELECT subprice, remise_percent, tva_tx, vat_src_code FROM ".$db->prefix().$table." WHERE rowid = ".$lineid);
@@ -643,7 +698,8 @@ class DesignTraceJobCost
 				} else {
 					$result = $doc->addline($desc, $charge['service']['price'], $charge['hours'], $vat, 0, 0, (int) $charge['service']['id'], 0, 0, 0, 'HT', 0, '', '', 1);
 				}
-				if ($result > 0 && !$db->query("INSERT INTO ".$db->prefix()."designtrace_jobdocline (fk_job, element, fk_line, fk_resource) VALUES (".((int) $job->id).", '".$db->escape($element)."', ".((int) $result).", ".((int) $rid).")")) {
+				$rid = ($charge['kind'] === 'labour' ? -((int) $charge['service']['id']) : (int) $charge['resource']);
+				if ($result > 0 && !$db->query("INSERT INTO ".$db->prefix()."designtrace_jobdocline (fk_job, element, fk_line, fk_resource, chargekey) VALUES (".((int) $job->id).", '".$db->escape($element)."', ".((int) $result).", ".$rid.", '".$db->escape($key)."')")) {
 					$result = -1;
 				}
 			}
@@ -708,7 +764,7 @@ class DesignTraceJobCost
 	 * order ("Add machine and labour time") is left out of the price, so it is not charged twice.
 	 *
 	 * @param	Job		$job	Job
-	 * @return	array{markup:float,separate:int[],outputs:array<int,array{qty:float,material:float,machine:float,labour:float,allowance:float,cost:float,price:float,unit_price:float}>,total:array{cost:float,allowance:float,price:float}}
+	 * @return	array{markup:float,separate:string[],outputs:array<int,array{qty:float,material:float,machine:float,labour:float,allowance:float,cost:float,price:float,unit_price:float}>,total:array{cost:float,allowance:float,price:float}}
 	 */
 	public static function getEstimate($job)
 	{
@@ -725,11 +781,11 @@ class DesignTraceJobCost
 		}
 
 		$steps = array();
-		$sql = "SELECT s.rowid, s.fk_output, s.fk_resource, s.planned_minutes, s.labour_minutes, s.fk_labour_service FROM ".$p."designtrace_jobstep as s";
+		$sql = "SELECT s.rowid, s.fk_output, s.fk_resource, s.fk_machine_service, s.planned_minutes, s.labour_minutes, s.fk_labour_service FROM ".$p."designtrace_jobstep as s";
 		$sql .= " INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output WHERE o.fk_job = ".((int) $job->id)." AND s.status <> ".JobStep::STATUS_SKIPPED;
 		$resql = $db->query($sql);
 		while ($resql && ($obj = $db->fetch_object($resql))) {
-			$steps[(int) $obj->rowid] = array('output' => (int) $obj->fk_output, 'resource' => (int) $obj->fk_resource, 'machine_min' => (int) $obj->planned_minutes, 'labour_min' => (int) $obj->labour_minutes, 'labour_service' => (int) $obj->fk_labour_service, 'material' => 0.0, 'material_price' => 0.0);
+			$steps[(int) $obj->rowid] = array('output' => (int) $obj->fk_output, 'resource' => (int) $obj->fk_resource, 'machine_min' => (int) $obj->planned_minutes, 'labour_min' => (int) $obj->labour_minutes, 'labour_service' => (int) $obj->fk_labour_service, 'machine_service' => (int) $obj->fk_machine_service, 'material' => 0.0, 'material_price' => 0.0);
 		}
 		if (!$steps) {
 			return $estimate;
@@ -769,7 +825,14 @@ class DesignTraceJobCost
 		}
 		$resources = array_values(array_filter(array_unique(array_column($steps, 'resource'))));
 		$rates = self::getMachineRates($db, $resources);
-		$services = self::applyCustomerPrices($db, self::getMachineServices($db, $resources), (int) $job->fk_soc);
+		// Machine time services: the step's own, else its machine's, priced for the customer
+		$machineServices = self::getMachineServices($db, $resources);
+		foreach ($steps as $sid => $s) {
+			if ($s['machine_service'] <= 0 && $s['resource'] > 0) {
+				$steps[$sid]['machine_service'] = (int) ($machineServices[$s['resource']]['id'] ?? 0);
+			}
+		}
+		$services = self::applyCustomerPrices($db, self::getLabourServices($db, array_column($steps, 'machine_service')), (int) $job->fk_soc);
 		// Labour services: the step's own, else the default one; costed at their cost price, else the default labour
 		// rate, and priced for the customer
 		$labourRate = self::getLabourRate($db);
@@ -783,12 +846,16 @@ class DesignTraceJobCost
 		$labourPrices = self::applyCustomerPrices($db, $labourCosts, (int) $job->fk_soc);
 		// Time billed on its own lines of the job's current document (lines still there: one deleted by hand is not billed)
 		$onOrder = ((int) $job->fk_commande > 0);
-		$sql = "SELECT DISTINCT l.fk_resource FROM ".$p."designtrace_jobdocline as l";
+		$sql = "SELECT DISTINCT l.fk_resource, l.chargekey FROM ".$p."designtrace_jobdocline as l";
 		$sql .= " INNER JOIN ".$p.($onOrder ? "commandedet" : "propaldet")." as d ON d.rowid = l.fk_line AND d.".($onOrder ? "fk_commande = ".((int) $job->fk_commande) : "fk_propal = ".((int) $job->fk_propal));
 		$sql .= " WHERE l.fk_job = ".((int) $job->id)." AND l.element = '".($onOrder ? 'commande' : 'propal')."'";
 		$resql = $db->query($sql);
+		$rows = array();
 		while ($resql && ($obj = $db->fetch_object($resql))) {
-			$estimate['separate'][] = (int) $obj->fk_resource;
+			$rows[] = $obj;
+		}
+		foreach ($rows as $obj) {
+			$estimate['separate'][] = self::docLineKey($db, $obj);
 		}
 
 		foreach ($steps as $s) {
@@ -798,8 +865,8 @@ class DesignTraceJobCost
 			$labourCost = $s['labour_min'] / 60 * ($labour && $labour['cost'] > 0 ? $labour['cost'] : $labourRate);
 			$runCost = $s['material'] + $machineCost + $labourCost;
 			$price = $s['material_price'] * $runs;
-			if ($s['resource'] > 0 && isset($services[$s['resource']])) {
-				$price += (in_array($s['resource'], $estimate['separate'], true) ? 0.0 : $s['machine_min'] / 60 * $runs * $services[$s['resource']]['price']);
+			if ($s['resource'] > 0 && ($services[$s['machine_service']]['price'] ?? 0) > 0) {
+				$price += (in_array(self::machineKey($s['resource'], $s['machine_service']), $estimate['separate'], true) ? 0.0 : $s['machine_min'] / 60 * $runs * $services[$s['machine_service']]['price']);
 			} else {
 				$price += $machineCost * $runs * $factor;
 			}
@@ -1004,7 +1071,16 @@ class DesignTraceJobCost
 		// Machine time
 		$machines = self::fetchMachineTime($job)['resources'];
 		$rates = self::getMachineRates($db, array_keys($machines));
+		// The service its time is charged with in this job (the first step's on that machine), else the machine's own
 		$services = self::applyCustomerPrices($db, self::getMachineServices($db, array_keys($machines)), (int) $job->fk_soc);
+		foreach (self::getMachineCharges($job) as $charge) {
+			if (!isset($chargedWith[$charge['resource']])) {
+				$chargedWith[$charge['resource']] = $charge['service'];
+			}
+		}
+		foreach ($chargedWith ?? array() as $rid => $service) {
+			$services[$rid] = $service;
+		}
 		foreach ($machines as $rid => $row) {
 			$key = self::chargeKey(self::KIND_MACHINE, $rid);
 			$over = $row['minutes'] - $row['planned'] - (int) ($decided[$key] ?? 0);

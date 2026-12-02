@@ -271,9 +271,10 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertIsObject($step, (string) $job->error);
 
 		$charges = DesignTraceJobCost::getMachineCharges($job);
-		$this->assertSame(90, $charges[$machine]['minutes'] ?? null);
-		$this->assertEqualsWithDelta(1.5, $charges[$machine]['hours'], 0.001);
-		$this->assertEqualsWithDelta(60.0, $charges[$machine]['amount'], 0.001, '1.5 h at the service\'s 40, not the 12 an hour it costs');
+		$key = DesignTraceJobCost::machineKey($machine, $service->id);
+		$this->assertSame(90, $charges[$key]['minutes'] ?? null);
+		$this->assertEqualsWithDelta(1.5, $charges[$key]['hours'], 0.001);
+		$this->assertEqualsWithDelta(60.0, $charges[$key]['amount'], 0.001, '1.5 h at the service\'s 40, not the 12 an hour it costs');
 
 		// Added to the quote, then updated (not added twice) when the plan changes
 		$this->assertSame(1, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
@@ -542,5 +543,49 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertEquals(80, (float) $quote->lines[2]->subprice, 'Painting line at level 2');
 		$this->assertStringContainsString('ZZ-PAINTING', (string) $quote->lines[2]->desc);
 		$this->assertEqualsWithDelta(0.0, DesignTraceJobCost::getEstimate($job)['outputs'][(int) $output->id]['price'], 0.001, 'Both on their own lines now');
+	}
+
+	public function testStepPicksTheServiceItsMachineTimeIsChargedWith()
+	{
+		if (!isModEnabled('resource')) {
+			$this->markTestSkipped('Machines are Dolibarr resources');
+		}
+		$standard = $this->newService('ZZ-FDM-STD', 3);
+		$engineering = $this->newService('ZZ-FDM-ENG', 5);
+		$machine = $this->newMachine(1);
+		$this->db->query("UPDATE ".$this->db->prefix()."resource_extrafields SET ".DesignTraceJobCost::SERVICE_FIELD." = ".((int) $standard->id)." WHERE fk_object = ".$machine);
+
+		$customer = $this->newCustomer();
+		$quote = $this->newQuote($customer->id, false);
+		$this->assertGreaterThan(0, $quote->addline('ZZ headset clip', 1, 10, 0), (string) $quote->error);
+		$quote->fetch($quote->id);
+		$job = $this->newJob(Job::TYPE_ORDER, array('fk_propal' => $quote->id));
+		$output = $job->addOutput($this->user, array('kind' => JobOutput::KIND_QUOTE_LINE, 'fk_propaldet' => $quote->lines[0]->id));
+		$abs = $job->addStep($this->user, $output, 'ZZ ABS clips', JobStep::TYPE_PRINT, $machine, 180, null, 0, $engineering->id);	// engineering grade
+		$this->assertIsObject($abs, (string) $job->error);
+		$this->assertSame((int) $engineering->id, (int) $abs->fk_machine_service);
+		$job->addStep($this->user, $output, 'ZZ PLA jig', JobStep::TYPE_PRINT, $machine, 60);		// the machine's own
+
+		$charges = DesignTraceJobCost::getMachineCharges($job);
+		$this->assertEqualsWithDelta(15.0, $charges[DesignTraceJobCost::machineKey($machine, $engineering->id)]['amount'] ?? 0, 0.001, '3 h at 5');
+		$this->assertEqualsWithDelta(3.0, $charges[DesignTraceJobCost::machineKey($machine, $standard->id)]['amount'] ?? 0, 0.001, '1 h at the machine\'s 3');
+		$this->assertEqualsWithDelta(18.0, DesignTraceJobCost::getEstimate($job)['outputs'][(int) $output->id]['price'], 0.001);
+
+		// One line per service on the same machine
+		$this->assertSame(2, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$quote->fetch($quote->id);
+		$this->assertCount(3, $quote->lines);
+		$this->assertSame((int) $engineering->id, (int) $quote->lines[1]->fk_product);
+		$this->assertEquals(3, (float) $quote->lines[1]->qty);
+		$this->assertSame((int) $standard->id, (int) $quote->lines[2]->fk_product);
+		$this->assertEqualsWithDelta(0.0, DesignTraceJobCost::getEstimate($job)['outputs'][(int) $output->id]['price'], 0.001, 'Both on their own lines');
+
+		// Switching the step back to the machine's service: the engineering line goes, the standard one takes its hours
+		$this->assertSame(1, $job->updateStep($this->user, $abs, array('fk_machine_service' => 0)), (string) $job->error);
+		$this->assertSame(2, DesignTraceJobCost::syncMachineLines($this->user, $job), DesignTraceJobCost::$error);
+		$quote->fetch($quote->id);
+		$this->assertCount(2, $quote->lines);
+		$this->assertSame((int) $standard->id, (int) $quote->lines[1]->fk_product);
+		$this->assertEquals(4, (float) $quote->lines[1]->qty);
 	}
 }

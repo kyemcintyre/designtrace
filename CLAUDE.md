@@ -606,8 +606,11 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   rate per hour) adds a line to the draft invoice an earlier
   charge went to, else a draft invoice linked to the order, else a new one linked to the order/ticket; `dismissCharge()`.
   Block on the job card (drafts too). **Machine time charged with a service**: Resource extrafield
-  `designtrace_billing_service` (a service product, its price per hour; created on activation) makes the machine's
-  charge planned minutes × max(1, runs not failed) × that price for the job's customer (`getMachineCharges()`,
+  `designtrace_billing_service` (a service product, its price per hour; created on activation) is the machine's default
+  service; a step can pick its own (`jobstep.fk_machine_service`, step add/edit forms, kept in templates; e.g. an
+  engineering-grade print rate). Charge per (machine, service), key `machineKey()` `m:<rid>:<sid>` (labour `l:<sid>`,
+  both stored in `jobdocline.chargekey`; older lines get theirs from `fk_resource`, `docLineKey()`): planned minutes ×
+  max(1, runs not failed) × that price for the job's customer (`getMachineCharges()`,
   `applyCustomerPrices()`: `Product::getSellPrice()`), while its hourly rate stays the cost; revenue counts it only once
   its line is on the order (that line as it stands); bill extra on that machine uses the service.
   "Add machine time to <ref>" (`syncMachineLines()`, job write + quote/order create, draft documents only) adds a

@@ -22,3 +22,4 @@ ALTER TABLE llx_designtrace_jobtemplatematerial ADD CONSTRAINT llx_designtrace_j
 -- Labour time of template steps, for databases created before it
 ALTER TABLE llx_designtrace_jobtemplatestep ADD COLUMN labour_minutes integer;
 ALTER TABLE llx_designtrace_jobtemplatestep ADD COLUMN fk_labour_service integer;
+ALTER TABLE llx_designtrace_jobtemplatestep ADD COLUMN fk_machine_service integer;

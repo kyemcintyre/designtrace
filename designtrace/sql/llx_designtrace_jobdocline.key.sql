@@ -15,3 +15,6 @@
 
 ALTER TABLE llx_designtrace_jobdocline ADD INDEX idx_designtrace_jobdocline_fk_job (fk_job);
 ALTER TABLE llx_designtrace_jobdocline ADD CONSTRAINT llx_designtrace_jobdocline_fk_job FOREIGN KEY (fk_job) REFERENCES llx_designtrace_job(rowid);
+
+-- Charge key, for databases created before it (older lines get theirs from fk_resource)
+ALTER TABLE llx_designtrace_jobdocline ADD COLUMN chargekey varchar(64);

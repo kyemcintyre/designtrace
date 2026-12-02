@@ -141,12 +141,16 @@ function designtracePrintJobCost($job, $user)
 		print '<div class="div-table-responsive-no-min"><table class="noborder centpercent">';
 		print '<tr class="liste_titre"><td>'.$langs->trans('JobMachineTime').'</td><td>'.$langs->trans('Service').'</td><td class="right">'.$langs->trans('JobChargedHours').'</td>';
 		print '<td class="right">'.$langs->trans('JobCharged').'</td><td class="right">'.$langs->trans('JobActualCost').'</td><td class="right">'.$langs->trans('Margin').'</td></tr>';
-		foreach ($charges as $rid => $charge) {
-			$isLabour = ((int) $rid < 0);
-			$row = ($isLabour ? ($cost['labour_services'][-(int) $rid] ?? array()) : ($cost['machines'][$rid] ?? array()));
+		$shownMachines = array();
+		foreach ($charges as $charge) {
+			$isLabour = ($charge['kind'] === 'labour');
+			$rid = (int) $charge['resource'];
+			// A machine's actual cost is shown once, on its first service row
+			$row = ($isLabour ? ($cost['labour_services'][(int) $charge['service']['id']] ?? array()) : (isset($shownMachines[$rid]) ? array() : ($cost['machines'][$rid] ?? array())));
+			$shownMachines[$rid] = true;
 			$actual = (float) ($row['cost'] ?? 0.0);
 			$actualMinutes = (int) ($row['minutes'] ?? 0);
-			print '<tr class="oddeven"><td>'.($isLabour ? $langs->trans('JobLabour') : dol_escape_htmltag(DesignTraceJobCost::machineRef($db, (int) $rid))).'</td>';
+			print '<tr class="oddeven"><td>'.($isLabour ? $langs->trans('JobLabour') : dol_escape_htmltag(DesignTraceJobCost::machineRef($db, $rid))).'</td>';
 			print '<td>'.dol_escape_htmltag($charge['service']['ref']).' <span class="opacitymedium">'.$langs->trans('JobCostRate', $money($charge['service']['price'])).'</span></td>';
 			print '<td class="right">'.price2num($charge['hours']).' h</td><td class="right">'.$money($charge['amount']).'</td>';
 			print '<td class="right">'.$money($actual).' <span class="opacitymedium">('.$actualMinutes.' min)</span></td>';
