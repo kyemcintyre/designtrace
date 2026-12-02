@@ -507,6 +507,7 @@ function designtracePrintJobOutputs($job, $form, $user)
 					print $formresource->select_resource_list((int) $step->fk_resource, 'fk_resource', '', 1, 0, 0, array(), '', 2, 20, 'minwidth150').' ';
 				}
 				print '<label class="nowraponall">'.$langs->trans('JobPlannedMinutes').' <input type="number" min="0" class="flat width50 right" name="planned_minutes" value="'.($step->planned_minutes !== null && $step->planned_minutes !== '' ? (int) $step->planned_minutes : '').'"></label> ';
+				// Labour and machine time use the same list: any service of the company
 				$machineServices = designtraceLabourServiceOptions($db);
 				if ($machineServices) {
 					print $form->selectarray('fk_machine_service', $machineServices, (int) $step->fk_machine_service, $langs->trans('JobMachineServiceDefault'), 0, 0, '', 0, 0, 0, '', 'minwidth150').' ';

@@ -962,7 +962,7 @@ class Job extends CommonObject
 		if ((int) $machineService > 0) {
 			dol_include_once('/designtrace/class/jobcost.class.php');
 			if (!DesignTraceJobCost::getLabourServices($this->db, array((int) $machineService))) {
-				return $this->setErrorAndFail($langs->trans('ErrorJobLabourNotService'));
+				return $this->setErrorAndFail($langs->trans('ErrorJobMachineNotService'));
 			}
 			$step->fk_machine_service = (int) $machineService;
 		}
@@ -1012,7 +1012,7 @@ class Job extends CommonObject
 				if ($service > 0) {
 					dol_include_once('/designtrace/class/jobcost.class.php');
 					if (!DesignTraceJobCost::getLabourServices($this->db, array($service))) {
-						return $this->setErrorAndFail($langs->trans('ErrorJobLabourNotService'));
+						return $this->setErrorAndFail($langs->trans($key === 'fk_machine_service' ? 'ErrorJobMachineNotService' : 'ErrorJobLabourNotService'));
 					}
 				}
 				$step->$key = ($service > 0 ? $service : null);

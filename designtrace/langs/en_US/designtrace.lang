@@ -1215,6 +1215,7 @@ JobLabourRate = Labour cost per hour
 ErrorJobLabourNotService = The labour service must be a service of this company.
 JobEditStep = Change the step's plan (machine, minutes, labour)
 ErrorJobStepStarted = Step %s has started: its machine can no longer change.
+ErrorJobMachineNotService = The machine time service must be a service of this company.
 JobMachineService = Machine time service
 JobMachineServiceDefault = Machine's own service
 JobMachineCostRate = costs %s/h

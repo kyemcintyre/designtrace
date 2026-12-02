@@ -614,7 +614,7 @@ Spec section "Production jobs (MO extension)". Rights `job read/write/delete/att
   both stored in `jobdocline.chargekey`; older lines get theirs from `fk_resource`, `docLineKey()`): planned minutes ×
   max(1, runs not failed) × that price for the job's customer (`getMachineCharges()`,
   `applyCustomerPrices()`: `Product::getSellPrice()`), while its hourly rate stays the cost; revenue counts it only once
-  its line is on the order (that line as it stands); bill extra on that machine uses the service.
+  its line is on the order (that line as it stands); bill extra is per (machine, service) (`fetchMachineTime()['services']`, `chargeKey($kind, $id, $serviceid)`), at that service's price.
   "Add machine time to <ref>" (`syncMachineLines()`, job write + quote/order create, draft documents only) adds a
   service line per machine to the job's order, else its quote, updates its hours and text, and deletes the lines of
   machines no longer charged (step moved, skipped, plan or service removed); lines are mapped in

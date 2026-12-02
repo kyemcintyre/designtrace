@@ -153,7 +153,7 @@ function designtracePrintJobCost($job, $user)
 			print '<tr class="oddeven"><td>'.($isLabour ? $langs->trans('JobLabour') : dol_escape_htmltag(DesignTraceJobCost::machineRef($db, $rid))).'</td>';
 			print '<td>'.dol_escape_htmltag($charge['service']['ref']).' <span class="opacitymedium">'.$langs->trans('JobCostRate', $money($charge['service']['price'])).'</span></td>';
 			print '<td class="right">'.price2num($charge['hours']).' h</td><td class="right">'.$money($charge['amount']).'</td>';
-			print '<td class="right">'.$money($actual).' <span class="opacitymedium">('.$actualMinutes.' min)</span></td>';
+			print '<td class="right">'.($row ? $money($actual).' <span class="opacitymedium">('.$actualMinutes.' min)</span>' : '').'</td>';
 			print '<td class="right'.($charge['amount'] - $actual < 0 ? ' error' : '').'">'.$money($charge['amount'] - $actual).'</td></tr>';
 		}
 		print '</table></div>';

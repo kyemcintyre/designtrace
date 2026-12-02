@@ -330,7 +330,7 @@ class JobCostTest extends DesignTraceTestCase
 		// Bill extra on a machine with a service is at the service's price
 		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
 		$this->assertIsObject($job->recordAttempt($this->user, $step, JobAttempt::RESULT_SUCCESS, array('qty_good' => 3, 'machine_minutes' => 150)), (string) $job->error);
-		$suggestion = DesignTraceJobCost::getSuggestedCharges($job)[DesignTraceJobCost::chargeKey(DesignTraceJobCost::KIND_MACHINE, $machine)] ?? array();
+		$suggestion = DesignTraceJobCost::getSuggestedCharges($job)[DesignTraceJobCost::chargeKey(DesignTraceJobCost::KIND_MACHINE, $machine, $service->id)] ?? array();
 		$this->assertEquals(30, (float) ($suggestion['qty'] ?? 0), '150 min against 120 planned');
 		$this->assertSame((int) $service->id, $suggestion['fk_product'] ?? null);
 		$this->assertEqualsWithDelta(40.0, (float) ($suggestion['unit_price'] ?? 0), 0.001);
@@ -603,5 +603,21 @@ class JobCostTest extends DesignTraceTestCase
 		$this->assertCount(2, $quote->lines);
 		$this->assertSame((int) $standard->id, (int) $quote->lines[1]->fk_product);
 		$this->assertEquals(4, (float) $quote->lines[1]->qty);
+
+		// Bill extra per service: back on two services, an overrun in the ABS step is charged at the ABS rate
+		$this->assertSame(1, $job->updateStep($this->user, $abs, array('fk_machine_service' => $engineering->id)), (string) $job->error);
+		$order = new Commande($this->db);
+		$orderid = $order->createFromProposal($quote, $this->user);
+		$this->assertGreaterThan(0, $orderid, (string) $order->error);
+		$order->fetch($orderid);
+		$this->assertOk($order->valid($this->user), $order, 'Validate order');
+		$job->fetch($job->id);
+		$this->assertSame(1, $job->setReady($this->user), (string) $job->error);
+		$this->assertIsObject($job->recordAttempt($this->user, $abs, JobAttempt::RESULT_SUCCESS, array('qty_good' => 1, 'machine_minutes' => 240)), (string) $job->error);
+		$suggestions = DesignTraceJobCost::getSuggestedCharges($job);
+		$absKey = DesignTraceJobCost::chargeKey(DesignTraceJobCost::KIND_MACHINE, $machine, $engineering->id);
+		$this->assertEquals(60, (float) ($suggestions[$absKey]['qty'] ?? 0), '240 min against 180 planned');
+		$this->assertEqualsWithDelta(5.0, (float) ($suggestions[$absKey]['unit_price'] ?? 0), 0.001, 'The step\'s service, not the machine\'s');
+		$this->assertArrayNotHasKey(DesignTraceJobCost::chargeKey(DesignTraceJobCost::KIND_MACHINE, $machine, $standard->id), $suggestions, 'The PLA step ran no longer than planned');
 	}
 }

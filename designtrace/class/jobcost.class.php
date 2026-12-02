@@ -488,22 +488,29 @@ class DesignTraceJobCost
 	 * (planned minutes × runs that were not failed)
 	 *
 	 * @param	Job		$job	Job
-	 * @return	array{steps:array<int,array{output:int,resource:int,minutes:int}>,resources:array<int,array{minutes:int,planned:int}>}
+	 * @return	array{steps:array<int,array{output:int,resource:int,minutes:int}>,resources:array<int,array{minutes:int,planned:int}>,services:array<string,array{resource:int,service:int,minutes:int,planned:int}>}
 	 */
 	public static function fetchMachineTime($job)
 	{
 		$db = $job->db;
 		$p = $db->prefix();
-		$sql = "SELECT s.rowid, s.fk_output, s.fk_resource, s.planned_minutes,";
+		$sql = "SELECT s.rowid, s.fk_output, s.fk_resource, s.fk_machine_service, s.planned_minutes,";
 		$sql .= " SUM(COALESCE(a.machine_minutes, s.planned_minutes, 0)) as minutes,";
 		$sql .= " SUM(CASE WHEN a.result <> ".JobAttempt::RESULT_FAILED." THEN 1 ELSE 0 END) as runs_ok";
 		$sql .= " FROM ".$p."designtrace_jobstep as s INNER JOIN ".$p."designtrace_joboutput as o ON o.rowid = s.fk_output";
 		$sql .= " INNER JOIN ".$p."designtrace_jobattempt as a ON a.fk_step = s.rowid";
 		$sql .= " WHERE o.fk_job = ".((int) $job->id);
-		$sql .= " GROUP BY s.rowid, s.fk_output, s.fk_resource, s.planned_minutes";
-		$out = array('steps' => array(), 'resources' => array());
+		$sql .= " GROUP BY s.rowid, s.fk_output, s.fk_resource, s.fk_machine_service, s.planned_minutes";
+		$out = array('steps' => array(), 'resources' => array(), 'services' => array());
 		$resql = $db->query($sql);
+		$rows = array();
 		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$rows[] = $obj;
+		}
+		$machineServices = self::getMachineServices($db, array_unique(array_map(function ($o) {
+			return (int) $o->fk_resource;
+		}, $rows)));
+		foreach ($rows as $obj) {
 			$rid = (int) $obj->fk_resource;
 			$out['steps'][(int) $obj->rowid] = array('output' => (int) $obj->fk_output, 'resource' => $rid, 'minutes' => (int) $obj->minutes);
 			if ($rid > 0) {
@@ -511,6 +518,13 @@ class DesignTraceJobCost
 				$row['minutes'] += (int) $obj->minutes;
 				$row['planned'] += (int) $obj->planned_minutes * (int) $obj->runs_ok;
 				$out['resources'][$rid] = $row;
+				// Per service its time is charged with (the step's own, else the machine's; 0 = none)
+				$sid = ((int) $obj->fk_machine_service > 0 ? (int) $obj->fk_machine_service : (int) ($machineServices[$rid]['id'] ?? 0));
+				$skey = $rid.':'.$sid;
+				$srow = $out['services'][$skey] ?? array('resource' => $rid, 'service' => $sid, 'minutes' => 0, 'planned' => 0);
+				$srow['minutes'] += (int) $obj->minutes;
+				$srow['planned'] += (int) $obj->planned_minutes * (int) $obj->runs_ok;
+				$out['services'][$skey] = $srow;
 			}
 		}
 		return $out;
@@ -886,7 +900,7 @@ class DesignTraceJobCost
 			$labourCost = $s['labour_min'] / 60 * ($labour && $labour['cost'] > 0 ? $labour['cost'] : $labourRate);
 			$runCost = $s['material'] + $machineCost + $labourCost;
 			$price = $s['material_price'] * $runs;
-			if ($s['resource'] > 0 && ($services[$s['machine_service']]['price'] ?? 0) > 0) {
+			if ($s['resource'] > 0 && isset($services[$s['machine_service']])) {
 				$price += (in_array(self::machineKey($s['resource'], $s['machine_service']), $estimate['separate'], true) ? 0.0 : $s['machine_min'] / 60 * $runs * $services[$s['machine_service']]['price']);
 			} else {
 				$price += $machineCost * $runs * $factor;
@@ -1046,7 +1060,7 @@ class DesignTraceJobCost
 		$p = $db->prefix();
 		$decided = array();
 		foreach (self::fetchCharges($job) as $charge) {
-			$key = self::chargeKey((int) $charge->kind, (int) ($charge->kind == self::KIND_MATERIAL ? $charge->fk_product : $charge->fk_resource));
+			$key = self::chargeKey((int) $charge->kind, (int) ($charge->kind == self::KIND_MATERIAL ? $charge->fk_product : $charge->fk_resource), ($charge->kind == self::KIND_MATERIAL ? 0 : (int) $charge->fk_product));
 			$decided[$key] = ($decided[$key] ?? 0.0) + (float) $charge->qty;
 		}
 		$suggestions = array();
@@ -1089,28 +1103,21 @@ class DesignTraceJobCost
 				'label' => $langs->trans('JobChargeMaterial', $job->ref, $product->ref.' '.$product->label));
 		}
 
-		// Machine time
-		$machines = self::fetchMachineTime($job)['resources'];
-		$rates = self::getMachineRates($db, array_keys($machines));
-		// The service its time is charged with in this job (the first step's on that machine), else the machine's own
-		$services = self::applyCustomerPrices($db, self::getMachineServices($db, array_keys($machines)), (int) $job->fk_soc);
-		foreach (self::getMachineCharges($job) as $charge) {
-			if (!isset($chargedWith[$charge['resource']])) {
-				$chargedWith[$charge['resource']] = $charge['service'];
-			}
-		}
-		foreach ($chargedWith ?? array() as $rid => $service) {
-			$services[$rid] = $service;
-		}
-		foreach ($machines as $rid => $row) {
-			$key = self::chargeKey(self::KIND_MACHINE, $rid);
+		// Machine time, per machine and service its time is charged with (a machine can carry two rates on one job)
+		$machines = self::fetchMachineTime($job)['services'];
+		$rates = self::getMachineRates($db, array_unique(array_column($machines, 'resource')));
+		$services = self::applyCustomerPrices($db, self::getLabourServices($db, array_filter(array_column($machines, 'service'))), (int) $job->fk_soc);
+		foreach ($machines as $row) {
+			$rid = (int) $row['resource'];
+			$sid = (int) $row['service'];
+			$key = self::chargeKey(self::KIND_MACHINE, $rid, $sid);
 			$over = $row['minutes'] - $row['planned'] - (int) ($decided[$key] ?? 0);
 			if ($over <= 0) {
 				continue;
 			}
-			// Charged with the machine's service when it has one (its price per hour), else at the hourly rate
-			$suggestions[$key] = array('key' => $key, 'kind' => self::KIND_MACHINE, 'fk_product' => (int) ($services[$rid]['id'] ?? 0), 'fk_resource' => $rid, 'qty' => (float) $over,
-				'planned' => (float) $row['planned'], 'actual' => (float) $row['minutes'], 'unit_price' => (isset($services[$rid]) ? $services[$rid]['price'] : ($rates[$rid] ?? 0.0)),
+			// Charged with the service when there is one (its price per hour), else at the hourly rate
+			$suggestions[$key] = array('key' => $key, 'kind' => self::KIND_MACHINE, 'fk_product' => (int) ($services[$sid]['id'] ?? 0), 'fk_resource' => $rid, 'qty' => (float) $over,
+				'planned' => (float) $row['planned'], 'actual' => (float) $row['minutes'], 'unit_price' => (isset($services[$sid]) ? $services[$sid]['price'] : ($rates[$rid] ?? 0.0)),
 				'label' => $langs->trans('JobChargeMachine', $job->ref, self::machineRef($db, $rid), $over));
 		}
 		return $suggestions;
@@ -1121,11 +1128,12 @@ class DesignTraceJobCost
 	 *
 	 * @param	int		$kind	KIND_*
 	 * @param	int		$id		Product or resource id
+	 * @param	int		$sub	Machine: the service its time is charged with (0 = none)
 	 * @return	string
 	 */
-	public static function chargeKey($kind, $id)
+	public static function chargeKey($kind, $id, $sub = 0)
 	{
-		return ($kind === self::KIND_MACHINE ? 'machine' : 'material').':'.((int) $id);
+		return ($kind === self::KIND_MACHINE ? 'machine' : 'material').':'.((int) $id).((int) $sub > 0 && $kind === self::KIND_MACHINE ? ':'.((int) $sub) : '');
 	}
 
 	/**
