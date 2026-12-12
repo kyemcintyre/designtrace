@@ -1743,6 +1743,50 @@ class DesignTrace extends DolibarrApi
 	}
 
 	/**
+	 * Every engineering change order, the internal ones (no customer, not shared) included, newest first and paged.
+	 * Read-only; for the migration to Makerledger. Each item carries the detail fields, so no second call is needed.
+	 *
+	 * @param	string	$status		draft, approved, implemented, closed, cancelled or withdrawn
+	 * @param	int		$page		Page, from 1
+	 * @param	int		$limit		Page size (1-200)
+	 * @return	array				total, page, limit, items: id, ref, summary, label, status, reason, type, request_type, requested_by, round, soc_id, fk_soc, fk_project, fk_revision_source, fk_ticket, ticket_ref, fk_order_source, fk_propal, shareable, request_text, created, date_approve, date_closed, timeline (type, round, actor, date, text), components (id, ref, label, design_id, design_ref, note), resulting_revisions (id, ref, rev, component_id, date_release), credit (size_requested, size, outcome, public_note, design_id, rate_label, rate_amount, rate_ack_date)
+	 * @phan-return array<string,mixed>
+	 * @phpstan-return array<string,mixed>
+	 *
+	 * @url	GET staff/ecos
+	 *
+	 * @throws RestException 400 The status is not valid
+	 * @throws RestException 403 Needs the right to read designs
+	 */
+	public function getStaffEcos($status = '', $page = 1, $limit = 25)
+	{
+		$this->checkStaff('design', 'read');
+		$status = trim((string) $status);
+		$choices = array('draft', 'approved', 'implemented', 'closed', 'cancelled', 'withdrawn');
+		if ($status !== '' && !in_array($status, $choices, true)) {
+			throw new RestException(400, 'status must be one of: '.implode(', ', $choices));
+		}
+		return DesignTraceStaff::fetchEcoList($this->db, DolibarrApiAccess::$user, $status, (int) $page, (int) $limit);
+	}
+
+	/**
+	 * Every licence template with every version, whatever its status. Not paged; read-only; for the migration to Makerledger.
+	 *
+	 * @return	array<int,array<string,mixed>>	Templates: id, ref, label, description, status, versions (id, ref, version, status draft, active or retired, wording_html, wording, permissions (personal, commercial, resell, modify, source, exclusive, attribution, portfolio), change_note, created, date_activation), newest version first
+	 * @phan-return array<int,array<string,mixed>>
+	 * @phpstan-return array<int,array<string,mixed>>
+	 *
+	 * @url	GET staff/licences
+	 *
+	 * @throws RestException 403 Needs the right to read designs
+	 */
+	public function getStaffLicences()
+	{
+		$this->checkStaff('design', 'read');
+		return DesignTraceStaff::fetchLicences($this->db);
+	}
+
+	/**
 	 * The customer's library, as the customer sees it
 	 *
 	 * @param	int		$socid		Customer (third party) id

@@ -1025,4 +1025,197 @@ class DesignTraceStaff
 		}
 		return array('design_id' => (int) $design->id, 'files' => $files, 'links' => $links);
 	}
+
+	/**
+	 * Every ECO, the internal ones too, for the migration to Makerledger
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	User	$user		Staff user (components of confidential designs they cannot see are left out)
+	 * @param	string	$status		draft, approved, implemented, closed, cancelled or withdrawn; '' = every status
+	 * @param	int		$page		Page, from 1 (anything lower is page 1)
+	 * @param	int		$limit		Page size (1-200)
+	 * @return	array<string,mixed>	total, page, limit, items: [{id, ref, summary, label, status, reason, type, request_type, requested_by,
+	 *								round, soc_id, fk_soc, fk_project, fk_revision_source, fk_ticket, ticket_ref, fk_order_source,
+	 *								fk_propal, shareable, request_text, created, date_approve, date_closed,
+	 *								timeline [{type, round, actor, date, text}], components [{id, ref, label, design_id, design_ref, note}],
+	 *								resulting_revisions [{id, ref, rev, component_id, date_release}],
+	 *								credit {size_requested, size, outcome, public_note, design_id, rate_label, rate_amount, rate_ack_date}}]
+	 *								Newest first. Unix seconds for dates, null when not set.
+	 */
+	public static function fetchEcoList($db, $user, $status = '', $page = 1, $limit = 25)
+	{
+		$limit = max(1, min(200, (int) $limit));
+		$page = max(1, (int) $page);
+		$p = $db->prefix();
+		$date = function ($value) use ($db) {
+			return ($value === null || $value === '') ? null : (int) $db->jdate($value);
+		};
+
+		$where = "e.entity IN (".getEntity('changeorder').")";
+		$withdrawn = "EXISTS (SELECT 1 FROM ".$p."designtrace_changeorder_event as ev WHERE ev.fk_eco = e.rowid AND ev.type = 'withdrawn')";
+		$filters = array(
+			'draft' => "e.status = ".ChangeOrder::STATUS_DRAFT,
+			'approved' => "e.status = ".ChangeOrder::STATUS_APPROVED,
+			'implemented' => "e.status = ".ChangeOrder::STATUS_IMPLEMENTED,
+			'closed' => "e.status = ".ChangeOrder::STATUS_CLOSED,
+			'cancelled' => "e.status = ".ChangeOrder::STATUS_CANCELED." AND NOT ".$withdrawn,
+			'withdrawn' => "e.status = ".ChangeOrder::STATUS_CANCELED." AND ".$withdrawn,
+		);
+		if ($status !== '' && isset($filters[$status])) {
+			$where .= " AND ".$filters[$status];
+		}
+
+		$total = 0;
+		$resql = $db->query("SELECT COUNT(*) as n FROM ".$p."designtrace_changeorder as e WHERE ".$where);
+		if ($resql && ($obj = $db->fetch_object($resql))) {
+			$total = (int) $obj->n;
+		}
+
+		$sql = "SELECT e.rowid, e.ref, e.label, e.status, e.reason, e.fk_soc, e.fk_project, e.description, e.round, e.shareable, e.request_type, e.requested_by,";
+		$sql .= " e.fk_revision_source, e.fk_ticket, e.fk_order_source, e.fk_propal, e.date_creation, e.date_approve, e.date_closed,";
+		$sql .= " e.credit_size_requested, e.credit_size, e.credit_outcome, e.fk_credit_design, e.credit_rate_label, e.credit_rate_amount, e.credit_rate_ack_date,";
+		$sql .= " t.ref as ticket_ref";
+		$sql .= " FROM ".$p."designtrace_changeorder as e LEFT JOIN ".$p."ticket as t ON t.rowid = e.fk_ticket";
+		$sql .= " WHERE ".$where." ORDER BY e.rowid DESC".$db->plimit($limit, ($page - 1) * $limit);
+
+		$rows = array();
+		$resql = $db->query($sql);
+		while ($resql && ($obj = $db->fetch_object($resql))) {
+			$rows[(int) $obj->rowid] = $obj;
+		}
+		$ids = array_keys($rows);
+
+		$timeline = array();
+		$components = array();
+		$revisions = array();
+		$notes = array();
+		if (!empty($ids)) {
+			$in = $db->sanitize(implode(',', $ids));
+			$resql = $db->query("SELECT fk_eco, round, type, actor, comment, date_event FROM ".$p."designtrace_changeorder_event WHERE fk_eco IN (".$in.") ORDER BY date_event ASC, rowid ASC");
+			while ($resql && ($o = $db->fetch_object($resql))) {
+				$timeline[(int) $o->fk_eco][] = array('type' => $o->type, 'round' => (int) $o->round, 'actor' => (string) $o->actor, 'date' => $date($o->date_event), 'text' => (string) $o->comment);
+			}
+
+			$hidden = array_flip(array_map('intval', Design::getHiddenDesignIds($db, $user)));
+			$sql = "SELECT ec.fk_eco, ec.fk_component, ec.note, c.ref as comp_ref, c.label as comp_label, d.rowid as design_id, d.ref as design_ref";
+			$sql .= " FROM ".$p."designtrace_changeorder_component as ec INNER JOIN ".$p."designtrace_component as c ON c.rowid = ec.fk_component";
+			$sql .= " LEFT JOIN ".$p."designtrace_design as d ON d.rowid = c.fk_design WHERE ec.fk_eco IN (".$in.") ORDER BY c.ref";
+			$resql = $db->query($sql);
+			while ($resql && ($o = $db->fetch_object($resql))) {
+				if (!isset($hidden[(int) $o->design_id])) {
+					$components[(int) $o->fk_eco][] = array('id' => (int) $o->fk_component, 'ref' => $o->comp_ref, 'label' => (string) $o->comp_label,
+						'design_id' => (int) $o->design_id, 'design_ref' => (string) $o->design_ref, 'note' => (string) $o->note);
+				}
+			}
+
+			$sql = "SELECT r.fk_eco, r.rowid, r.ref, r.rev, r.fk_component, r.date_release FROM ".$p."designtrace_componentrevision as r";
+			$sql .= " INNER JOIN ".$p."designtrace_component as c ON c.rowid = r.fk_component";
+			$sql .= " WHERE r.fk_eco IN (".$in.") AND r.status IN (".ComponentRevision::STATUS_RELEASED.", ".ComponentRevision::STATUS_OBSOLETE.")";
+			if (!empty($hidden)) {
+				$sql .= " AND c.fk_design NOT IN (".$db->sanitize(implode(',', array_keys($hidden))).")";
+			}
+			$resql = $db->query($sql." ORDER BY r.ref");
+			while ($resql && ($o = $db->fetch_object($resql))) {
+				$revisions[(int) $o->fk_eco][] = array('id' => (int) $o->rowid, 'ref' => $o->ref, 'rev' => $o->rev, 'component_id' => (int) $o->fk_component, 'date_release' => $date($o->date_release));
+			}
+
+			// The note the customer saw on the credit decision (the latest use, waive or overage entry)
+			$resql = $db->query("SELECT fk_eco, note_public FROM ".$p."designtrace_creditledger WHERE fk_eco IN (".$in.") AND type IN ('use', 'waive', 'overage') ORDER BY rowid ASC");
+			while ($resql && ($o = $db->fetch_object($resql))) {
+				$notes[(int) $o->fk_eco] = (string) $o->note_public;
+			}
+		}
+
+		$reasons = array(ChangeOrder::REASON_CUSTOMER => 'customer', ChangeOrder::REASON_DEFECT => 'defect', ChangeOrder::REASON_IMPROVEMENT => 'improvement',
+			ChangeOrder::REASON_COST => 'cost', ChangeOrder::REASON_MATERIAL => 'material', ChangeOrder::REASON_OTHER => 'other');
+		$types = array(ChangeOrder::REQUEST_PROBLEM => 'problem', ChangeOrder::REQUEST_CHANGE => 'change');
+		$sizes = array(DesignTraceCredits::SIZE_MINOR => 'minor', DesignTraceCredits::SIZE_MAJOR => 'major');
+		$items = array();
+		foreach ($rows as $id => $o) {
+			$events = $timeline[$id] ?? array();
+			$names = array(ChangeOrder::STATUS_DRAFT => 'draft', ChangeOrder::STATUS_APPROVED => 'approved', ChangeOrder::STATUS_IMPLEMENTED => 'implemented', ChangeOrder::STATUS_CLOSED => 'closed');
+			if (isset($names[(int) $o->status])) {
+				$state = $names[(int) $o->status];
+			} else {
+				$state = 'cancelled';
+				foreach ($events as $event) {
+					if ($event['type'] === 'withdrawn') {
+						$state = 'withdrawn';
+					}
+				}
+			}
+			$items[] = array(
+				'id' => $id, 'ref' => $o->ref, 'summary' => (string) $o->label, 'label' => (string) $o->label,
+				'status' => $state, 'reason' => $reasons[(int) $o->reason] ?? 'other',
+				'type' => $types[(int) $o->request_type] ?? '', 'request_type' => (int) $o->request_type,
+				'requested_by' => (string) $o->requested_by, 'round' => (int) $o->round,
+				'soc_id' => (int) $o->fk_soc, 'fk_soc' => (int) $o->fk_soc, 'fk_project' => (int) $o->fk_project,
+				'fk_revision_source' => (int) $o->fk_revision_source, 'fk_ticket' => (int) $o->fk_ticket, 'ticket_ref' => (string) $o->ticket_ref,
+				'fk_order_source' => (int) $o->fk_order_source, 'fk_propal' => (int) $o->fk_propal,
+				'shareable' => ((int) $o->shareable === 1), 'request_text' => (string) $o->description,
+				'created' => $date($o->date_creation), 'date_approve' => $date($o->date_approve), 'date_closed' => $date($o->date_closed),
+				'timeline' => $events,
+				'components' => $components[$id] ?? array(),
+				'resulting_revisions' => $revisions[$id] ?? array(),
+				'credit' => array(
+					'size_requested' => $sizes[(int) $o->credit_size_requested] ?? '',
+					'size' => $sizes[(int) $o->credit_size] ?? '',
+					'outcome' => (string) $o->credit_outcome,
+					'public_note' => $notes[$id] ?? '',
+					'design_id' => (int) $o->fk_credit_design,
+					'rate_label' => ($o->credit_rate_label !== null ? (string) $o->credit_rate_label : ''),
+					'rate_amount' => ($o->credit_rate_amount !== null ? (float) $o->credit_rate_amount : null),
+					'rate_ack_date' => $date($o->credit_rate_ack_date),
+				),
+			);
+		}
+		return array('total' => $total, 'page' => $page, 'limit' => $limit, 'items' => $items);
+	}
+
+	/**
+	 * Every licence template with every version (draft, active and retired), for the migration to Makerledger
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @return	array<int,array<string,mixed>>	Templates by label: id, ref, label, description, status, versions [{id, ref, version,
+	 *											status (draft, active or retired), wording_html, wording, permissions {personal, commercial,
+	 *											resell, modify, source, exclusive, attribution, portfolio: bool}, change_note, created,
+	 *											date_activation}], newest version first
+	 */
+	public static function fetchLicences($db)
+	{
+		$p = $db->prefix();
+		$date = function ($value) use ($db) {
+			return ($value === null || $value === '') ? null : (int) $db->jdate($value);
+		};
+
+		$templates = array();
+		$resql = $db->query("SELECT rowid, ref, label, description, status FROM ".$p."designtrace_licence WHERE entity IN (".getEntity('licence').") ORDER BY label, rowid");
+		while ($resql && ($o = $db->fetch_object($resql))) {
+			$templates[(int) $o->rowid] = array('id' => (int) $o->rowid, 'ref' => $o->ref, 'label' => (string) $o->label, 'description' => (string) $o->description,
+				'status' => (int) $o->status, 'versions' => array());
+		}
+		if (empty($templates)) {
+			return array();
+		}
+
+		$names = array(LicenceVersion::STATUS_DRAFT => 'draft', LicenceVersion::STATUS_CURRENT => 'active', LicenceVersion::STATUS_SUPERSEDED => 'retired');
+		$keys = LicenceVersion::getPermissionKeys();
+		$sql = "SELECT rowid, ref, fk_licence, version, wording, change_note, date_activation, date_creation, status, ".implode(', ', $keys);
+		$sql .= " FROM ".$p."designtrace_licenceversion WHERE fk_licence IN (".$db->sanitize(implode(',', array_keys($templates))).") ORDER BY version DESC, rowid DESC";
+		$resql = $db->query($sql);
+		while ($resql && ($o = $db->fetch_object($resql))) {
+			$permissions = array();
+			foreach ($keys as $key) {
+				$permissions[substr($key, 5)] = ((int) $o->$key === 1);
+			}
+			$templates[(int) $o->fk_licence]['versions'][] = array(
+				'id' => (int) $o->rowid, 'ref' => $o->ref, 'version' => (int) $o->version,
+				'status' => $names[(int) $o->status] ?? 'retired',
+				'wording_html' => (string) $o->wording, 'wording' => (string) $o->wording,
+				'permissions' => $permissions, 'change_note' => (string) $o->change_note,
+				'created' => $date($o->date_creation), 'date_activation' => $date($o->date_activation),
+			);
+		}
+		return array_values($templates);
+	}
 }
