@@ -620,7 +620,7 @@ class StaffApiTest extends DesignTraceTestCase
 		});
 	}
 
-	private function countRows($tables)
+	private function tableCounts($tables)
 	{
 		$counts = array();
 		foreach ($tables as $table) {
@@ -699,9 +699,9 @@ class StaffApiTest extends DesignTraceTestCase
 		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_CANCELED." WHERE rowid IN (".((int) $withdrawn->id).", ".((int) $cancelled->id).")");
 		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_CLOSED.", date_closed = '".$this->db->idate($closedAt)."' WHERE rowid = ".((int) $closed->id));
 
-		$before = $this->countRows(array('designtrace_changeorder', 'designtrace_changeorder_event', 'designtrace_changeorder_component', 'designtrace_creditledger'));
+		$before = $this->tableCounts(array('designtrace_changeorder', 'designtrace_changeorder_event', 'designtrace_changeorder_component', 'designtrace_creditledger'));
 		$list = $this->api->getStaffEcos('', 0, 200);
-		$this->assertSame($before, $this->countRows(array_keys($before)), 'Reading changes nothing');
+		$this->assertSame($before, $this->tableCounts(array_keys($before)), 'Reading changes nothing');
 		$this->assertSame(0, $list['page']);
 		$this->assertSame(200, $list['limit']);
 		$this->assertGreaterThanOrEqual(5, $list['total']);
@@ -831,11 +831,12 @@ class StaffApiTest extends DesignTraceTestCase
 		$empty = new Licence($this->db);
 		$empty->ref = 'ZZEMPTY';
 		$empty->label = 'ZZ no versions yet';
+		$empty->context['nofirstversion'] = 1;
 		$this->assertOk($empty->create($this->user), $empty, 'Create licence');
 
-		$before = $this->countRows(array('designtrace_licence', 'designtrace_licenceversion', 'designtrace_licenceaccept'));
+		$before = $this->tableCounts(array('designtrace_licence', 'designtrace_licenceversion', 'designtrace_licenceaccept'));
 		$list = $this->api->getStaffLicences();
-		$this->assertSame($before, $this->countRows(array_keys($before)), 'Reading changes nothing');
+		$this->assertSame($before, $this->tableCounts(array_keys($before)), 'Reading changes nothing');
 		$this->assertArrayNotHasKey('items', $list, 'A plain array of templates, not paged');
 		$templates = array_column($list, null, 'id');
 
