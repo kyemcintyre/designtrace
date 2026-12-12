@@ -1032,7 +1032,7 @@ class DesignTraceStaff
 	 * @param	DoliDB	$db			Database handler
 	 * @param	User	$user		Staff user (components of confidential designs they cannot see are left out)
 	 * @param	string	$status		draft, approved, implemented, closed, cancelled or withdrawn; '' = every status
-	 * @param	int		$page		Page, from 1 (anything lower is page 1)
+	 * @param	int		$page		Page, from 0 (anything lower is page 0)
 	 * @param	int		$limit		Page size (1-200)
 	 * @return	array<string,mixed>	total, page, limit, items: [{id, ref, summary, label, status, reason, type, request_type, requested_by,
 	 *								round, soc_id, fk_soc, fk_project, fk_revision_source, fk_ticket, ticket_ref, fk_order_source,
@@ -1042,10 +1042,10 @@ class DesignTraceStaff
 	 *								credit {size_requested, size, outcome, public_note, design_id, rate_label, rate_amount, rate_ack_date}}]
 	 *								Newest first. Unix seconds for dates, null when not set.
 	 */
-	public static function fetchEcoList($db, $user, $status = '', $page = 1, $limit = 25)
+	public static function fetchEcoList($db, $user, $status = '', $page = 0, $limit = 25)
 	{
 		$limit = max(1, min(200, (int) $limit));
-		$page = max(1, (int) $page);
+		$page = max(0, (int) $page);
 		$p = $db->prefix();
 		$date = function ($value) use ($db) {
 			return ($value === null || $value === '') ? null : (int) $db->jdate($value);
@@ -1076,7 +1076,7 @@ class DesignTraceStaff
 		$sql .= " e.credit_size_requested, e.credit_size, e.credit_outcome, e.fk_credit_design, e.credit_rate_label, e.credit_rate_amount, e.credit_rate_ack_date,";
 		$sql .= " t.ref as ticket_ref";
 		$sql .= " FROM ".$p."designtrace_changeorder as e LEFT JOIN ".$p."ticket as t ON t.rowid = e.fk_ticket";
-		$sql .= " WHERE ".$where." ORDER BY e.rowid DESC".$db->plimit($limit, ($page - 1) * $limit);
+		$sql .= " WHERE ".$where." ORDER BY e.rowid DESC".$db->plimit($limit, $page * $limit);
 
 		$rows = array();
 		$resql = $db->query($sql);

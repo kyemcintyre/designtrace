@@ -700,9 +700,9 @@ class StaffApiTest extends DesignTraceTestCase
 		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_CLOSED.", date_closed = '".$this->db->idate($closedAt)."' WHERE rowid = ".((int) $closed->id));
 
 		$before = $this->countRows(array('designtrace_changeorder', 'designtrace_changeorder_event', 'designtrace_changeorder_component', 'designtrace_creditledger'));
-		$list = $this->api->getStaffEcos('', 1, 200);
+		$list = $this->api->getStaffEcos('', 0, 200);
 		$this->assertSame($before, $this->countRows(array_keys($before)), 'Reading changes nothing');
-		$this->assertSame(1, $list['page']);
+		$this->assertSame(0, $list['page']);
 		$this->assertSame(200, $list['limit']);
 		$this->assertGreaterThanOrEqual(5, $list['total']);
 		$items = array_column($list['items'], null, 'id');
@@ -773,28 +773,44 @@ class StaffApiTest extends DesignTraceTestCase
 		}
 		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_IMPLEMENTED." WHERE rowid = ".$made[0]);
 
-		// Pages count from 1, newest first; the default is page 1
-		$first = $this->api->getStaffEcos('', 1, 1);
-		$second = $this->api->getStaffEcos('', 2, 1);
-		$this->assertSame(1, $first['page']);
-		$this->assertSame(2, $second['page']);
+		// Pages count from 0 like every other paged endpoint, newest first; the default is page 0
+		$first = $this->api->getStaffEcos('', 0, 1);
+		$second = $this->api->getStaffEcos('', 1, 1);
+		$this->assertSame(0, $first['page']);
+		$this->assertSame(1, $second['page']);
 		$this->assertCount(1, $first['items']);
 		$this->assertCount(1, $second['items']);
 		$this->assertSame($made[2], $first['items'][0]['id']);
 		$this->assertSame($made[1], $second['items'][0]['id']);
+		$this->assertNotSame($first['items'][0]['id'], $second['items'][0]['id'], 'Pages do not overlap');
 		$this->assertSame($first['total'], $second['total']);
 		$this->assertSame($first['items'][0]['id'], $this->api->getStaffEcos()['items'][0]['id']);
-		$this->assertSame(1, $this->api->getStaffEcos('', 0, 1)['page'], 'Page 0 is page 1');
+		$this->assertSame(0, $this->api->getStaffEcos()['page'], 'The default is page 0');
+		$negative = $this->api->getStaffEcos('', -3, 1);
+		$this->assertSame(0, $negative['page'], 'A negative page is page 0');
+		$this->assertSame($first['items'][0]['id'], $negative['items'][0]['id']);
+
+		// Walking every page covers every ECO exactly once
+		$seen = array();
+		for ($n = 0; $n * 2 < $first['total'] + 2; $n++) {
+			foreach ($this->api->getStaffEcos('', $n, 2)['items'] as $item) {
+				$seen[] = $item['id'];
+			}
+		}
+		$this->assertCount((int) $first['total'], $seen);
+		$this->assertSame($seen, array_values(array_unique($seen)), 'No ECO appears on two pages');
+		$this->assertEqualsCanonicalizing($made, array_values(array_intersect($seen, $made)));
+		$this->assertSame(array_column($this->api->getStaffEcos('', 0, 200)['items'], 'id'), $seen);
 		$past = $this->api->getStaffEcos('', 100000, 50);
 		$this->assertSame(array(), $past['items']);
 		$this->assertSame($first['total'], $past['total']);
-		$this->assertSame(200, $this->api->getStaffEcos('', 1, 5000)['limit'], 'Limit is capped at 200');
+		$this->assertSame(200, $this->api->getStaffEcos('', 0, 5000)['limit'], 'Limit is capped at 200');
 
-		$implemented = $this->api->getStaffEcos('implemented', 1, 200);
+		$implemented = $this->api->getStaffEcos('implemented', 0, 200);
 		$this->assertContains($made[0], array_column($implemented['items'], 'id'));
 		$this->assertNotContains($made[1], array_column($implemented['items'], 'id'));
 		$this->assertSame(array('implemented'), array_values(array_unique(array_column($implemented['items'], 'status'))));
-		$this->assertContains($made[1], array_column($this->api->getStaffEcos('draft', 1, 200)['items'], 'id'));
+		$this->assertContains($made[1], array_column($this->api->getStaffEcos('draft', 0, 200)['items'], 'id'));
 		$this->expectCode(400, function () {
 			$this->api->getStaffEcos('nonsense');
 		}, 'status must be one of');

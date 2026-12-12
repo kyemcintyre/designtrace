@@ -1747,7 +1747,7 @@ class DesignTrace extends DolibarrApi
 	 * Read-only; for the migration to Makerledger. Each item carries the detail fields, so no second call is needed.
 	 *
 	 * @param	string	$status		draft, approved, implemented, closed, cancelled or withdrawn
-	 * @param	int		$page		Page, from 1
+	 * @param	int		$page		Page, from 0 (a negative page is page 0)
 	 * @param	int		$limit		Page size (1-200)
 	 * @return	array				total, page, limit, items: id, ref, summary, label, status, reason, type, request_type, requested_by, round, soc_id, fk_soc, fk_project, fk_revision_source, fk_ticket, ticket_ref, fk_order_source, fk_propal, shareable, request_text, created, date_approve, date_closed, timeline (type, round, actor, date, text), components (id, ref, label, design_id, design_ref, note), resulting_revisions (id, ref, rev, component_id, date_release), credit (size_requested, size, outcome, public_note, design_id, rate_label, rate_amount, rate_ack_date)
 	 * @phan-return array<string,mixed>
@@ -1758,7 +1758,7 @@ class DesignTrace extends DolibarrApi
 	 * @throws RestException 400 The status is not valid
 	 * @throws RestException 403 Needs the right to read designs
 	 */
-	public function getStaffEcos($status = '', $page = 1, $limit = 25)
+	public function getStaffEcos($status = '', $page = 0, $limit = 25)
 	{
 		$this->checkStaff('design', 'read');
 		$status = trim((string) $status);
