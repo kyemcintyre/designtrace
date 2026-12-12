@@ -619,4 +619,259 @@ class StaffApiTest extends DesignTraceTestCase
 			$this->api->getStaffMetrics('garbage');
 		});
 	}
+
+	private function tableCounts($tables)
+	{
+		$counts = array();
+		foreach ($tables as $table) {
+			$obj = $this->db->fetch_object($this->db->query("SELECT COUNT(*) as n FROM ".MAIN_DB_PREFIX.$table));
+			$counts[$table] = (int) $obj->n;
+		}
+		return $counts;
+	}
+
+	public function testStaffEcosAndLicencesNeedTheDesignReadRight()
+	{
+		$none = $this->newUser();
+		$this->asUser($none);
+		$this->expectCode(403, function () {
+			$this->api->getStaffEcos();
+		}, 'design read');
+		$this->expectCode(403, function () {
+			$this->api->getStaffLicences();
+		}, 'design read');
+		$reader = $this->newUser(array('design/read'));
+		$this->asUser($reader);
+		$this->assertArrayHasKey('items', $this->api->getStaffEcos());
+		$this->assertIsArray($this->api->getStaffLicences());
+		$external = $this->newUser(array('design/read'));
+		$external->socid = $this->newCustomer()->id;
+		$this->asUser($external);
+		$this->expectCode(403, function () {
+			$this->api->getStaffEcos();
+		}, 'staff users only');
+		$this->expectCode(403, function () {
+			$this->api->getStaffLicences();
+		}, 'staff users only');
+	}
+
+	public function testStaffEcosListEveryEcoWithItsDetail()
+	{
+		$customer = $this->newCustomer();
+		$design = $this->newDesign(array('fk_soc' => $customer->id), true);
+		$part = $this->newComponent($design);
+		$source = $this->newRevision($part, true);
+
+		// Internal ECO: no customer, not shared, still a draft
+		$internal = new ChangeOrder($this->db);
+		$internal->label = 'ZZ internal';
+		$internal->reason = ChangeOrder::REASON_COST;
+		$this->assertOk($internal->create($this->user), $internal, 'ECO');
+
+		// Customer's change request, approved, with a component, a timeline and a credit decision
+		$shared = new ChangeOrder($this->db);
+		$shared->label = 'ZZ shared';
+		$shared->reason = ChangeOrder::REASON_CUSTOMER;
+		$shared->fk_soc = $customer->id;
+		$shared->description = 'Make it thicker';
+		$this->assertOk($shared->create($this->user), $shared, 'ECO');
+		$shared->markCustomerRequest(ChangeOrder::REQUEST_CHANGE, 'portal:ann', $source->id);
+		$this->assertGreaterThan(0, $shared->addAffectedComponent($this->user, $part->id, 'thicker'));
+		$this->assertGreaterThan(0, $shared->addTimelineEntry('changes_requested', 'portal:ann', 'More please'));
+		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_APPROVED.", date_approve = '".$this->db->idate(dol_now() - 600)."', credit_size_requested = 1, credit_size = 1, credit_outcome = 'credit', credit_rate_label = 'Design time', credit_rate_amount = 90 WHERE rowid = ".((int) $shared->id));
+
+		// A withdrawn one, a cancelled one and a closed one
+		$withdrawn = new ChangeOrder($this->db);
+		$withdrawn->label = 'ZZ withdrawn';
+		$withdrawn->reason = ChangeOrder::REASON_CUSTOMER;
+		$withdrawn->fk_soc = $customer->id;
+		$this->assertOk($withdrawn->create($this->user), $withdrawn, 'ECO');
+		$this->assertGreaterThan(0, $withdrawn->addTimelineEntry('withdrawn', 'portal:ann'));
+		$cancelled = new ChangeOrder($this->db);
+		$cancelled->label = 'ZZ cancelled';
+		$cancelled->reason = ChangeOrder::REASON_OTHER;
+		$this->assertOk($cancelled->create($this->user), $cancelled, 'ECO');
+		$closed = new ChangeOrder($this->db);
+		$closed->label = 'ZZ closed';
+		$closed->reason = ChangeOrder::REASON_DEFECT;
+		$this->assertOk($closed->create($this->user), $closed, 'ECO');
+		$closedAt = dol_now() - 60;
+		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_CANCELED." WHERE rowid IN (".((int) $withdrawn->id).", ".((int) $cancelled->id).")");
+		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_CLOSED.", date_closed = '".$this->db->idate($closedAt)."' WHERE rowid = ".((int) $closed->id));
+
+		$before = $this->tableCounts(array('designtrace_changeorder', 'designtrace_changeorder_event', 'designtrace_changeorder_component', 'designtrace_creditledger'));
+		$list = $this->api->getStaffEcos('', 0, 200);
+		$this->assertSame($before, $this->tableCounts(array_keys($before)), 'Reading changes nothing');
+		$this->assertSame(0, $list['page']);
+		$this->assertSame(200, $list['limit']);
+		$this->assertGreaterThanOrEqual(5, $list['total']);
+		$items = array_column($list['items'], null, 'id');
+
+		$row = $items[$internal->id];
+		$this->assertSame($internal->ref, $row['ref']);
+		$this->assertSame('ZZ internal', $row['summary']);
+		$this->assertSame('ZZ internal', $row['label']);
+		$this->assertSame('draft', $row['status']);
+		$this->assertSame('cost', $row['reason']);
+		$this->assertSame('', $row['type']);
+		$this->assertSame(0, $row['soc_id']);
+		$this->assertFalse($row['shareable'], 'Internal ECOs are listed too');
+		$this->assertSame(array(), $row['components']);
+		$this->assertSame(array(), $row['resulting_revisions']);
+		$this->assertIsInt($row['created']);
+
+		$row = $items[$shared->id];
+		$this->assertSame('approved', $row['status']);
+		$this->assertSame('customer', $row['reason']);
+		$this->assertSame('change', $row['type']);
+		$this->assertSame('portal:ann', $row['requested_by']);
+		$this->assertSame((int) $customer->id, $row['soc_id']);
+		$this->assertSame((int) $customer->id, $row['fk_soc']);
+		$this->assertSame((int) $source->id, $row['fk_revision_source']);
+		$this->assertTrue($row['shareable']);
+		$this->assertSame('Make it thicker', $row['request_text']);
+		$this->assertSame(1, $row['round']);
+		$this->assertIsInt($row['date_approve']);
+		$this->assertNull($row['date_closed']);
+		$this->assertSame((int) $part->id, $row['components'][0]['id']);
+		$this->assertSame($part->ref, $row['components'][0]['ref']);
+		$types = array_column($row['timeline'], 'type');
+		$this->assertContains('changes_requested', $types);
+		$entry = $row['timeline'][array_search('changes_requested', $types)];
+		$this->assertSame('portal:ann', $entry['actor']);
+		$this->assertSame('More please', $entry['text']);
+		$this->assertSame(1, $entry['round']);
+		$this->assertIsInt($entry['date']);
+		$this->assertSame('minor', $row['credit']['size']);
+		$this->assertSame('minor', $row['credit']['size_requested']);
+		$this->assertSame('credit', $row['credit']['outcome']);
+		$this->assertSame('Design time', $row['credit']['rate_label']);
+		$this->assertEquals(90, $row['credit']['rate_amount']);
+		$this->assertArrayHasKey('public_note', $row['credit']);
+
+		$this->assertSame('withdrawn', $items[$withdrawn->id]['status']);
+		$this->assertSame('cancelled', $items[$cancelled->id]['status']);
+		$this->assertSame('closed', $items[$closed->id]['status']);
+		$this->assertSame($closedAt, $items[$closed->id]['date_closed']);
+		$this->assertSame('none', $items[$closed->id]['credit']['outcome']);
+		$this->assertSame('defect', $items[$closed->id]['reason']);
+
+		// Newest first
+		$ids = array_column($list['items'], 'id');
+		$this->assertLessThan(array_search($internal->id, $ids), array_search($closed->id, $ids));
+	}
+
+	public function testStaffEcosPagingAndStatusFilter()
+	{
+		$made = array();
+		foreach (array('ZZ one', 'ZZ two', 'ZZ three') as $label) {
+			$eco = new ChangeOrder($this->db);
+			$eco->label = $label;
+			$eco->reason = ChangeOrder::REASON_COST;
+			$this->assertOk($eco->create($this->user), $eco, 'ECO');
+			$made[] = (int) $eco->id;
+		}
+		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_changeorder SET status = ".ChangeOrder::STATUS_IMPLEMENTED." WHERE rowid = ".$made[0]);
+
+		// Pages count from 0 like every other paged endpoint, newest first; the default is page 0
+		$first = $this->api->getStaffEcos('', 0, 1);
+		$second = $this->api->getStaffEcos('', 1, 1);
+		$this->assertSame(0, $first['page']);
+		$this->assertSame(1, $second['page']);
+		$this->assertCount(1, $first['items']);
+		$this->assertCount(1, $second['items']);
+		$this->assertSame($made[2], $first['items'][0]['id']);
+		$this->assertSame($made[1], $second['items'][0]['id']);
+		$this->assertNotSame($first['items'][0]['id'], $second['items'][0]['id'], 'Pages do not overlap');
+		$this->assertSame($first['total'], $second['total']);
+		$this->assertSame($first['items'][0]['id'], $this->api->getStaffEcos()['items'][0]['id']);
+		$this->assertSame(0, $this->api->getStaffEcos()['page'], 'The default is page 0');
+		$negative = $this->api->getStaffEcos('', -3, 1);
+		$this->assertSame(0, $negative['page'], 'A negative page is page 0');
+		$this->assertSame($first['items'][0]['id'], $negative['items'][0]['id']);
+
+		// Walking every page covers every ECO exactly once
+		$seen = array();
+		for ($n = 0; $n * 2 < $first['total'] + 2; $n++) {
+			foreach ($this->api->getStaffEcos('', $n, 2)['items'] as $item) {
+				$seen[] = $item['id'];
+			}
+		}
+		$this->assertCount((int) $first['total'], $seen);
+		$this->assertSame($seen, array_values(array_unique($seen)), 'No ECO appears on two pages');
+		$this->assertEqualsCanonicalizing($made, array_values(array_intersect($seen, $made)));
+		$this->assertSame(array_column($this->api->getStaffEcos('', 0, 200)['items'], 'id'), $seen);
+		$past = $this->api->getStaffEcos('', 100000, 50);
+		$this->assertSame(array(), $past['items']);
+		$this->assertSame($first['total'], $past['total']);
+		$this->assertSame(200, $this->api->getStaffEcos('', 0, 5000)['limit'], 'Limit is capped at 200');
+
+		$implemented = $this->api->getStaffEcos('implemented', 0, 200);
+		$this->assertContains($made[0], array_column($implemented['items'], 'id'));
+		$this->assertNotContains($made[1], array_column($implemented['items'], 'id'));
+		$this->assertSame(array('implemented'), array_values(array_unique(array_column($implemented['items'], 'status'))));
+		$this->assertContains($made[1], array_column($this->api->getStaffEcos('draft', 0, 200)['items'], 'id'));
+		$this->expectCode(400, function () {
+			$this->api->getStaffEcos('nonsense');
+		}, 'status must be one of');
+	}
+
+	public function testStaffLicencesListEveryTemplateAndVersion()
+	{
+		$licence = $this->newLicence('ZZLIC', true);
+		$licence->fetch($licence->id);
+		$first = $licence->getCurrentVersion();
+		$second = $licence->newVersion($this->user);
+		$this->assertOk($second, $licence, 'New version');
+		$second->wording = '<p>Second wording</p>';
+		$second->perm_attribution = 1;
+		$second->perm_portfolio = 1;
+		$this->assertGreaterThan(0, $second->update($this->user));
+		$this->db->query("UPDATE ".MAIN_DB_PREFIX."designtrace_licenceversion SET change_note = 'Added attribution' WHERE rowid = ".((int) $second->id));
+		$empty = new Licence($this->db);
+		$empty->ref = 'ZZEMPTY';
+		$empty->label = 'ZZ no versions yet';
+		$empty->context['nofirstversion'] = 1;
+		$this->assertOk($empty->create($this->user), $empty, 'Create licence');
+
+		$before = $this->tableCounts(array('designtrace_licence', 'designtrace_licenceversion', 'designtrace_licenceaccept'));
+		$list = $this->api->getStaffLicences();
+		$this->assertSame($before, $this->tableCounts(array_keys($before)), 'Reading changes nothing');
+		$this->assertArrayNotHasKey('items', $list, 'A plain array of templates, not paged');
+		$templates = array_column($list, null, 'id');
+
+		$row = $templates[$licence->id];
+		$this->assertSame('ZZLIC', $row['ref']);
+		$this->assertSame('ZZ ZZLIC', $row['label']);
+		$this->assertCount(2, $row['versions'], 'Every version, the draft included');
+		$versions = array_column($row['versions'], null, 'id');
+		$old = $versions[$first->id];
+		$this->assertSame((int) $first->version, $old['version']);
+		$this->assertSame('active', $old['status']);
+		$this->assertStringContainsString('Licence for', $old['wording_html']);
+		$this->assertSame($old['wording_html'], $old['wording']);
+		$this->assertTrue($old['permissions']['personal']);
+		$this->assertTrue($old['permissions']['source']);
+		$this->assertFalse($old['permissions']['commercial']);
+		$this->assertSame(array('personal', 'commercial', 'resell', 'modify', 'source', 'exclusive', 'attribution', 'portfolio'), array_keys($old['permissions']));
+		$this->assertIsInt($old['created']);
+		$this->assertIsInt($old['date_activation']);
+		$new = $versions[$second->id];
+		$this->assertSame('draft', $new['status']);
+		$this->assertSame('<p>Second wording</p>', $new['wording_html']);
+		$this->assertTrue($new['permissions']['attribution']);
+		$this->assertTrue($new['permissions']['portfolio']);
+		$this->assertSame('Added attribution', $new['change_note']);
+		$this->assertNull($new['date_activation']);
+		$this->assertSame($old['version'] + 1, $new['version']);
+		$this->assertSame(array((int) $second->id, (int) $first->id), array_column($row['versions'], 'id'), 'Newest version first');
+
+		$this->assertSame(array(), $templates[$empty->id]['versions']);
+
+		// Once the second is activated the first is retired
+		$this->assertOk($second->activate($this->user), $second, 'Activate');
+		$versions = array_column(array_column($this->api->getStaffLicences(), null, 'id')[$licence->id]['versions'], null, 'id');
+		$this->assertSame('retired', $versions[$first->id]['status']);
+		$this->assertSame('active', $versions[$second->id]['status']);
+	}
 }
